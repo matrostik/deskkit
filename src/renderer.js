@@ -97,7 +97,7 @@ darkSchemeQuery?.addEventListener?.('change', syncThemeToggle);
 // ---------------------------------------------------------------------------
 
 function switchMainTab(tabName) {
-  const target = ['all', 'audio', 'picture', 'inputs'].includes(tabName) ? tabName : 'all';
+  const target = mainTabs.some(tab => tab.dataset.mainTab === tabName) ? tabName : 'all';
   mainTabs.forEach(tab => {
     const isActive = tab.dataset.mainTab === target;
     tab.classList.toggle('active', isActive);
@@ -152,6 +152,11 @@ function showNotice(element, message) {
   element.hidden = !message;
 }
 
+// If settings could not be loaded, every step is the smallest possible one.
+function configuredSteps(fineKey, largeKey) {
+  return () => ({ fine: settings?.[fineKey] ?? 1, large: settings?.[largeKey] ?? 1 });
+}
+
 function levelElements(id, { valueId = `${id}-value`, noticeId = `${id}-notice` } = {}) {
   return {
     slider: $(`#${id}`),
@@ -187,7 +192,7 @@ const volumeControl = createLevelControl({
   name: 'Volume',
   elements: levelElements('volume', { valueId: 'value', noticeId: 'notice' }),
   bridge: window.monitor,
-  steps: () => ({ fine: settings?.volumeStep ?? 1, large: settings?.largeVolumeStep ?? 5 }),
+  steps: configuredSteps('volumeStep', 'largeVolumeStep'),
   formatError,
   onState: renderVolumeState
 });
@@ -196,7 +201,7 @@ const brightnessControl = createLevelControl({
   name: 'Brightness',
   elements: levelElements('brightness'),
   bridge: window.monitor.brightness,
-  steps: () => ({ fine: settings?.brightnessStep ?? 1, large: settings?.largeBrightnessStep ?? 10 }),
+  steps: configuredSteps('brightnessStep', 'largeBrightnessStep'),
   formatError
 });
 
@@ -204,7 +209,7 @@ const contrastControl = createLevelControl({
   name: 'Contrast',
   elements: levelElements('contrast'),
   bridge: window.monitor.contrast,
-  steps: () => ({ fine: settings?.contrastStep ?? 1, large: settings?.largeContrastStep ?? 10 }),
+  steps: configuredSteps('contrastStep', 'largeContrastStep'),
   formatError
 });
 
@@ -230,15 +235,8 @@ speakerIconBtn.addEventListener('click', toggleMute);
 // Input & Power UI
 // ---------------------------------------------------------------------------
 
-const PORT_LABELS = {
-  15: 'DisplayPort 1',
-  16: 'DisplayPort 2',
-  17: 'HDMI 1',
-  18: 'USB-C'
-};
-
 function getPortLabel(port) {
-  return settings?.ports?.[port]?.label || PORT_LABELS[port] || `Port ${port}`;
+  return settings?.ports?.[port]?.label || `Port ${port}`;
 }
 
 function updateInputVisuals(port) {
@@ -381,7 +379,7 @@ settingsTabs.forEach(tab => {
 function renderSettings() {
   if (!settings) return;
   themeRadios.forEach(radio => { radio.checked = radio.value === settings.theme; });
-  defaultTabRadios.forEach(radio => { radio.checked = radio.value === (settings.defaultMainTab || 'all'); });
+  defaultTabRadios.forEach(radio => { radio.checked = radio.value === settings.defaultMainTab; });
   settingSwitches.forEach(input => { input.checked = !!settings[input.dataset.setting]; });
   stepInputs.forEach(input => { input.value = settings[input.dataset.setting]; });
   levelControls.forEach(control => control.labelSteps());
@@ -402,6 +400,7 @@ function renderSettings() {
       const pConf = settings.ports[portId];
       if (pConf) {
         chip.hidden = !pConf.enabled;
+        chip.title = `Switch to ${getPortLabel(portId)}`;
         const textSpan = chip.querySelector('span');
         if (textSpan && pConf.label) textSpan.textContent = pConf.label;
       }
@@ -632,6 +631,6 @@ refreshBtn.addEventListener('click', refreshAll);
 
 syncInputControls();
 syncThemeToggle();
-loadSettings();
 loadAbout();
-refreshAll();
+// Port names and steps come from the settings, so load them before the first readings.
+loadSettings().then(refreshAll);

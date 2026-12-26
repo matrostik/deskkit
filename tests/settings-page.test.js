@@ -1,0 +1,44 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const { DEFAULTS, THEMES, MAIN_TABS } = require('../src/settings');
+
+// index.html shows defaults before settings load. These checks stop it drifting from src/settings.js.
+const page = fs.readFileSync(require.resolve('../src/index.html'), 'utf8');
+const tags = [...page.matchAll(/<(?:input|button)\b[^>]*>/g)].map(([tag]) => (
+  Object.fromEntries([...tag.matchAll(/([\w-]+)="([^"]*)"/g)].map(([, name, value]) => [name, value]))
+));
+const withAttribute = name => tags.filter(tag => name in tag);
+const valuesOf = name => tags.filter(tag => tag.name === name).map(tag => tag.value);
+
+test('every simple setting has exactly one control of the right kind', () => {
+  const simple = Object.entries(DEFAULTS).filter(([, value]) => ['boolean', 'number'].includes(typeof value));
+  const controls = withAttribute('data-setting');
+  assert.deepEqual(controls.map(tag => tag['data-setting']).sort(), simple.map(([key]) => key).sort());
+  for (const tag of controls) {
+    const value = DEFAULTS[tag['data-setting']];
+    assert.equal(tag.type, typeof value === 'boolean' ? 'checkbox' : 'number');
+    if (typeof value === 'number') assert.equal(Number(tag.value), value, tag['data-setting']);
+  }
+});
+
+test('theme and startup view choices match the allowed values', () => {
+  assert.deepEqual(valuesOf('theme'), [...THEMES]);
+  assert.deepEqual(valuesOf('defaultMainTab'), [...MAIN_TABS]);
+  assert.deepEqual(withAttribute('data-main-tab').map(tag => tag['data-main-tab']), [...MAIN_TABS]);
+});
+
+test('port controls match the default ports and names', () => {
+  const ports = Object.keys(DEFAULTS.ports);
+  assert.deepEqual(withAttribute('data-port').map(tag => tag['data-port']), ports);
+  assert.deepEqual(tags.filter(tag => tag.class === 'port-enable-cb').map(tag => tag['data-port-id']), ports);
+  assert.deepEqual(tags.filter(tag => tag.class === 'port-name-input').map(tag => tag.value), ports.map(id => DEFAULTS.ports[id].label));
+  for (const chip of withAttribute('data-port')) {
+    assert.equal(chip.title, `Switch to ${DEFAULTS.ports[chip['data-port']].label}`);
+  }
+});
+
+test('shortcut controls match the default shortcuts', () => {
+  const shown = Object.fromEntries(withAttribute('data-shortcut-key').map(tag => [tag['data-shortcut-key'], tag.value]));
+  assert.deepEqual(shown, { ...DEFAULTS.shortcuts });
+});

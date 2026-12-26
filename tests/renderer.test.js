@@ -418,3 +418,10 @@ test('settings name shortcuts that are not working', async () => {
   assert.equal(ui.get('#shortcut-notice').hidden, false);
   assert.match(ui.get('#shortcut-notice').textContent, /Ctrl\+Alt\+↑/);
 });
+
+test('input buttons use the configured port name in their tooltip', async () => {
+  const ui = await loadRenderer();
+  assert.equal(ui.inputChips[3].title, 'Switch to USB-C');
+  ui.changeSettings({ ...DEFAULTS, ports: { ...DEFAULTS.ports, 18: { enabled: true, label: 'MacBook' } } });
+  assert.equal(ui.inputChips[3].title, 'Switch to MacBook');
+});
