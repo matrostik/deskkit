@@ -3,14 +3,9 @@
 const $ = selector => document.querySelector(selector);
 const $$ = selector => Array.from(document.querySelectorAll(selector));
 
-const slider = $('#volume');
-const value = $('#value');
 const status = $('#status');
 const statusBadge = $('#status-badge');
 const statusDot = $('#status-dot');
-const notice = $('#notice');
-const stepButtons = $$('#volume-card .step-btn');
-const presetChips = $$('#volume-card .preset-chip');
 const muteButton = $('#mute');
 const muteLabel = $('#mute-label');
 const speakerIconBtn = $('#speaker-icon-btn');
@@ -20,18 +15,6 @@ const themeToggle = $('#theme-toggle');
 const themeIconSun = $('#theme-icon-sun');
 const themeIconMoon = $('#theme-icon-moon');
 const shortcutFooter = $('#shortcut-footer');
-
-const brightnessSlider = $('#brightness');
-const brightnessValue = $('#brightness-value');
-const brightnessNotice = $('#brightness-notice');
-const brightnessStepButtons = $$('#brightness-card .step-btn');
-const brightnessPresetChips = $$('#brightness-card .preset-chip');
-
-const contrastSlider = $('#contrast');
-const contrastValue = $('#contrast-value');
-const contrastNotice = $('#contrast-notice');
-const contrastStepButtons = $$('#contrast-card .step-btn');
-const contrastPresetChips = $$('#contrast-card .preset-chip');
 
 const inputChips = $$('#input-card .input-chip');
 const inputValue = $('#input-value');
@@ -64,13 +47,6 @@ const darkSchemeQuery = typeof window.matchMedia === 'function'
 $('#win-close')?.addEventListener('click', () => window.monitor.close());
 $('#win-minimize')?.addEventListener('click', () => window.monitor.minimize());
 
-let muted = null;
-let busy = false;
-let connected = false;
-let brightnessBusy = false;
-let brightnessConnected = false;
-let contrastBusy = false;
-let contrastConnected = false;
 let currentInput = null;
 let inputBusy = false;
 let inputConnected = false;
@@ -172,24 +148,6 @@ function updateSpeakerIcon(vol, isMuted) {
   else speakerSvg.innerHTML = SPEAKER + WAVE_1 + WAVE_2;
 }
 
-function updateVisuals(vol, isMuted) {
-  slider.value = vol;
-  value.textContent = `${vol}%`;
-  slider.style.setProperty('--vol-percent', `${vol}%`);
-  document.body.classList.toggle('is-muted', !!isMuted);
-  updateSpeakerIcon(vol, isMuted);
-  presetChips.forEach(chip => chip.classList.toggle('current', Number(chip.dataset.val) === vol));
-}
-
-function setMuted(next) {
-  muted = typeof next === 'boolean' ? next : null;
-  muteLabel.textContent = muted ? 'Unmute' : 'Mute';
-  muteButton.classList.toggle('active', !!muted);
-  muteButton.setAttribute('aria-pressed', String(!!muted));
-  speakerIconBtn.title = muted ? 'Unmute' : 'Mute';
-  document.body.classList.toggle('is-muted', !!muted);
-}
-
 function setStatus(state, text) {
   statusDot.className = `status-dot ${state}`;
   status.textContent = text;
@@ -201,253 +159,79 @@ function showNotice(element, message) {
   element.hidden = !message;
 }
 
-// Enable/disable every control from current state in one place.
-function syncControls() {
-  const volumeEnabled = connected && !busy;
-  slider.disabled = !volumeEnabled;
-  stepButtons.forEach(btn => { btn.disabled = !volumeEnabled; });
-  presetChips.forEach(chip => { chip.disabled = !volumeEnabled; });
-  muteButton.disabled = !volumeEnabled || muted === null;
-  speakerIconBtn.disabled = !volumeEnabled || muted === null;
+function levelElements(id, { valueId = `${id}-value`, noticeId = `${id}-notice` } = {}) {
+  return {
+    slider: $(`#${id}`),
+    value: $(`#${valueId}`),
+    notice: $(`#${noticeId}`),
+    stepButtons: $$(`#${id}-card .step-btn`),
+    presetChips: $$(`#${id}-card .preset-chip`)
+  };
+}
+
+let muted = null;
+let muting = false;
+
+// The volume card adds mute, the speaker icon and the connection status to the shared level control.
+function renderVolumeState({ level, muted: nextMuted, status: state, busyText }) {
+  muted = nextMuted;
+  const label = muted ? 'Unmute' : 'Mute';
+  muteLabel.textContent = label;
+  speakerIconBtn.title = label;
+  muteButton.classList.toggle('active', !!muted);
+  muteButton.setAttribute('aria-pressed', String(!!muted));
+  document.body.classList.toggle('is-muted', !!muted);
+  updateSpeakerIcon(level, muted);
+
+  const busy = state === 'busy';
+  muteButton.disabled = speakerIconBtn.disabled = state === 'disconnected' || muting || muted === null;
   refreshBtn.disabled = busy;
   refreshBtn.querySelector('.refresh-icon')?.classList.toggle('spinning', busy);
+  setStatus(state, { busy: busyText, connected: 'DDC/CI ready', disconnected: 'Display unavailable' }[state]);
 }
 
-// Shared step-button and keydown handler used by volume, brightness, and contrast.
-function bindLevelControl({ slider: sliderEl, stepButtons: buttons, presetChips: chips, steps, isBusy, render, apply }) {
-  buttons.forEach(btn => btn.addEventListener('click', () => {
-    if (isBusy()) return;
-    const delta = Number(btn.dataset.step);
-    const target = Math.max(0, Math.min(100, Number(sliderEl.value) + delta));
-    render(target);
-    apply(target);
-  }));
-
-  chips.forEach(chip => chip.addEventListener('click', () => {
-    if (isBusy()) return;
-    const target = Number(chip.dataset.val);
-    render(target);
-    apply(target);
-  }));
-
-  sliderEl.addEventListener('input', () => render(Number(sliderEl.value)));
-  sliderEl.addEventListener('change', () => apply(Number(sliderEl.value)));
-
-  sliderEl.addEventListener('keydown', e => {
-    if (e.key === 'ArrowUp' || e.key === 'ArrowRight') {
-      e.preventDefault();
-      const delta = e.shiftKey ? steps().large : steps().fine;
-      const target = Math.max(0, Math.min(100, Number(sliderEl.value) + delta));
-      render(target);
-      apply(target);
-    } else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') {
-      e.preventDefault();
-      const delta = e.shiftKey ? steps().large : steps().fine;
-      const target = Math.max(0, Math.min(100, Number(sliderEl.value) - delta));
-      render(target);
-      apply(target);
-    }
-  });
-
-  let wheelTimer = null;
-  sliderEl.addEventListener('wheel', e => {
-    e.preventDefault();
-    const delta = (e.shiftKey ? steps().large : steps().fine) * (e.deltaY < 0 ? 1 : -1);
-    const target = Math.max(0, Math.min(100, Number(sliderEl.value) + delta));
-    render(target);
-    clearTimeout(wheelTimer);
-    wheelTimer = setTimeout(() => apply(target), 80);
-  }, { passive: false });
-}
-
-async function perform(operation, target) {
-  if (busy) return;
-  busy = true;
-  setStatus('busy', 'Syncing…');
-  syncControls();
-  try {
-    const result = operation === 'read'
-      ? await window.monitor.read()
-      : await window.monitor.set(target);
-    connected = true;
-    updateVisuals(result.current, result.muted);
-    setMuted(result.muted);
-    setStatus('connected', 'DDC/CI ready');
-    const mismatch = result.requested != null && result.current !== result.requested;
-    showNotice(notice, mismatch ? `Requested ${result.requested}%, but the monitor reports ${result.current}%.` : '');
-  } catch (error) {
-    connected = false;
-    value.textContent = '—';
-    setStatus('disconnected', 'Display unavailable');
-    showNotice(notice, formatError(error, 'The display did not respond.'));
-  } finally {
-    busy = false;
-    syncControls();
-  }
-}
-
-async function performMuteToggle() {
-  if (busy || muted === null) return;
-  busy = true;
-  const next = !muted;
-  setStatus('busy', `${next ? 'Muting' : 'Unmuting'}…`);
-  syncControls();
-  try {
-    const result = await window.monitor.mute(next);
-    connected = true;
-    setMuted(result.muted);
-    setStatus('connected', 'DDC/CI ready');
-    showNotice(notice, '');
-  } catch (error) {
-    connected = false;
-    setStatus('disconnected', 'Display unavailable');
-    showNotice(notice, formatError(error, 'The display did not respond.'));
-  } finally {
-    busy = false;
-    syncControls();
-  }
-}
-
-bindLevelControl({
-  slider,
-  stepButtons,
-  presetChips,
+const volumeControl = createLevelControl({
+  name: 'Volume',
+  elements: levelElements('volume', { valueId: 'value', noticeId: 'notice' }),
+  bridge: window.monitor,
   steps: () => ({ fine: settings?.volumeStep ?? 1, large: settings?.largeVolumeStep ?? 5 }),
-  isBusy: () => busy,
-  render: level => updateVisuals(level, muted),
-  apply: level => perform('set', level)
+  formatError,
+  onState: renderVolumeState
 });
 
-muteButton.addEventListener('click', performMuteToggle);
-speakerIconBtn.addEventListener('click', performMuteToggle);
-
-window.monitor.onChanged(result => {
-  if (busy) return;
-  connected = true;
-  updateVisuals(result.current, result.muted);
-  setMuted(result.muted);
-  setStatus('connected', 'DDC/CI ready');
-  showNotice(notice, '');
-  syncControls();
-});
-
-// ---------------------------------------------------------------------------
-// Brightness UI
-// ---------------------------------------------------------------------------
-
-function updateBrightnessVisuals(level) {
-  brightnessSlider.value = level;
-  brightnessValue.textContent = `${level}%`;
-  brightnessSlider.style.setProperty('--vol-percent', `${level}%`);
-  brightnessPresetChips.forEach(chip => chip.classList.toggle('current', Number(chip.dataset.val) === level));
-}
-
-function syncBrightnessControls() {
-  const enabled = brightnessConnected && !brightnessBusy;
-  brightnessSlider.disabled = !enabled;
-  brightnessStepButtons.forEach(btn => { btn.disabled = !enabled; });
-  brightnessPresetChips.forEach(chip => { chip.disabled = !enabled; });
-}
-
-// Brightness failures stay inside the brightness card so volume keeps working.
-async function performBrightness(operation, target) {
-  if (brightnessBusy) return;
-  brightnessBusy = true;
-  syncBrightnessControls();
-  try {
-    const result = operation === 'read'
-      ? await window.monitor.brightness.read()
-      : await window.monitor.brightness.set(target);
-    brightnessConnected = true;
-    updateBrightnessVisuals(result.current);
-    const mismatch = result.requested != null && result.current !== result.requested;
-    showNotice(brightnessNotice, mismatch ? `Requested ${result.requested}%, but the monitor reports ${result.current}%.` : '');
-  } catch (error) {
-    brightnessConnected = false;
-    brightnessValue.textContent = '—';
-    showNotice(brightnessNotice, `Brightness unavailable: ${formatError(error, 'the monitor did not respond.')}`);
-  } finally {
-    brightnessBusy = false;
-    syncBrightnessControls();
-  }
-}
-
-bindLevelControl({
-  slider: brightnessSlider,
-  stepButtons: brightnessStepButtons,
-  presetChips: brightnessPresetChips,
+const brightnessControl = createLevelControl({
+  name: 'Brightness',
+  elements: levelElements('brightness'),
+  bridge: window.monitor.brightness,
   steps: () => ({ fine: settings?.brightnessStep ?? 1, large: settings?.largeBrightnessStep ?? 10 }),
-  isBusy: () => brightnessBusy,
-  render: updateBrightnessVisuals,
-  apply: level => performBrightness('set', level)
+  formatError
 });
 
-window.monitor.brightness.onChanged(result => {
-  if (brightnessBusy) return;
-  brightnessConnected = true;
-  updateBrightnessVisuals(result.current);
-  showNotice(brightnessNotice, '');
-  syncBrightnessControls();
-});
-
-// ---------------------------------------------------------------------------
-// Contrast UI
-// ---------------------------------------------------------------------------
-
-function updateContrastVisuals(level) {
-  contrastSlider.value = level;
-  contrastValue.textContent = `${level}%`;
-  contrastSlider.style.setProperty('--vol-percent', `${level}%`);
-  contrastPresetChips.forEach(chip => chip.classList.toggle('current', Number(chip.dataset.val) === level));
-}
-
-function syncContrastControls() {
-  const enabled = contrastConnected && !contrastBusy;
-  contrastSlider.disabled = !enabled;
-  contrastStepButtons.forEach(btn => { btn.disabled = !enabled; });
-  contrastPresetChips.forEach(chip => { chip.disabled = !enabled; });
-}
-
-// Contrast failures stay inside the contrast card so volume and brightness keep working.
-async function performContrast(operation, target) {
-  if (contrastBusy) return;
-  contrastBusy = true;
-  syncContrastControls();
-  try {
-    const result = operation === 'read'
-      ? await window.monitor.contrast.read()
-      : await window.monitor.contrast.set(target);
-    contrastConnected = true;
-    updateContrastVisuals(result.current);
-    const mismatch = result.requested != null && result.current !== result.requested;
-    showNotice(contrastNotice, mismatch ? `Requested ${result.requested}%, but the monitor reports ${result.current}%.` : '');
-  } catch (error) {
-    contrastConnected = false;
-    contrastValue.textContent = '—';
-    showNotice(contrastNotice, `Contrast unavailable: ${formatError(error, 'the monitor did not respond.')}`);
-  } finally {
-    contrastBusy = false;
-    syncContrastControls();
-  }
-}
-
-bindLevelControl({
-  slider: contrastSlider,
-  stepButtons: contrastStepButtons,
-  presetChips: contrastPresetChips,
+const contrastControl = createLevelControl({
+  name: 'Contrast',
+  elements: levelElements('contrast'),
+  bridge: window.monitor.contrast,
   steps: () => ({ fine: settings?.contrastStep ?? 1, large: settings?.largeContrastStep ?? 10 }),
-  isBusy: () => contrastBusy,
-  render: updateContrastVisuals,
-  apply: level => performContrast('set', level)
+  formatError
 });
 
-window.monitor.contrast?.onChanged?.(result => {
-  if (contrastBusy) return;
-  contrastConnected = true;
-  updateContrastVisuals(result.current);
-  showNotice(contrastNotice, '');
-  syncContrastControls();
-});
+const levelControls = [volumeControl, brightnessControl, contrastControl];
+
+async function toggleMute() {
+  if (muting || muted === null) return;
+  const next = !muted;
+  muting = true;
+  await volumeControl.run(async () => {
+    try {
+      return await window.monitor.mute(next);
+    } finally {
+      muting = false;
+    }
+  }, next ? 'Muting…' : 'Unmuting…');
+}
+
+muteButton.addEventListener('click', toggleMute);
+speakerIconBtn.addEventListener('click', toggleMute);
 
 // ---------------------------------------------------------------------------
 // Input & Power UI
@@ -558,17 +342,6 @@ function shortcutDescription(current) {
   return `${KEYS.mod}+${KEYS.alt}+↑/↓ volume ±${current.shortcutVolumeStep}% (${KEYS.shift} ±${current.volumeStep}%), ←/→ brightness ±${current.shortcutBrightnessStep}% (${KEYS.shift} ±${current.brightnessStep}%)`;
 }
 
-// Show the configured fine/large step on each ± button.
-function labelStepButtons(buttons, fineStep, largeStep) {
-  buttons.forEach(button => {
-    const direction = Math.sign(Number(button.dataset.step));
-    const step = button.classList.contains('step-fine') ? fineStep : largeStep;
-    button.dataset.step = String(direction * step);
-    button.textContent = `${direction < 0 ? '−' : '+'}${step}`;
-    button.title = `${direction < 0 ? 'Decrease' : 'Increase'} by ${step}%`;
-  });
-}
-
 $('#shortcut-desc').textContent = shortcutDescription({ shortcutVolumeStep: 2, volumeStep: 1, shortcutBrightnessStep: 5, brightnessStep: 1 });
 
 // ---------------------------------------------------------------------------
@@ -598,9 +371,7 @@ function renderSettings() {
   defaultTabRadios.forEach(radio => { radio.checked = radio.value === (settings.defaultMainTab || 'all'); });
   settingSwitches.forEach(input => { input.checked = !!settings[input.dataset.setting]; });
   stepInputs.forEach(input => { input.value = settings[input.dataset.setting]; });
-  labelStepButtons(stepButtons, settings.volumeStep, settings.largeVolumeStep);
-  labelStepButtons(brightnessStepButtons, settings.brightnessStep, settings.largeBrightnessStep);
-  labelStepButtons(contrastStepButtons, settings.contrastStep, settings.largeContrastStep);
+  levelControls.forEach(control => control.labelSteps());
   syncThemeToggle();
 
   // Render Port Configuration in Settings & Main view
@@ -832,18 +603,14 @@ copyDiagnosticsBtn?.addEventListener('click', async () => {
 // Startup
 // ---------------------------------------------------------------------------
 
-function refreshAll() {
-  return perform('read')
-    .then(() => performBrightness('read'))
-    .then(() => performContrast('read'))
-    .then(() => performInput('read'));
+// One card at a time: every read shares the same DDC/CI connection.
+async function refreshAll() {
+  for (const control of levelControls) await control.refresh();
+  await performInput('read');
 }
 
 refreshBtn.addEventListener('click', refreshAll);
 
-syncControls();
-syncBrightnessControls();
-syncContrastControls();
 syncInputControls();
 syncThemeToggle();
 loadSettings();

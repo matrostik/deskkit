@@ -4,36 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const { DEFAULTS } = require('../src/settings');
 const { loadBridge } = require('./helpers/bridge');
-
-function element(dataset = {}, id = '') {
-  const fine = Math.abs(Number(dataset.step)) === 1;
-  const childSpan = { textContent: '' };
-  return {
-    id,
-    dataset, value: '50', disabled: false, hidden: false, style: { setProperty() {} },
-    attributes: {},
-    classList: {
-      items: new Set(),
-      toggle(name, force) {
-        if (force === undefined) {
-          if (this.items.has(name)) this.items.delete(name);
-          else this.items.add(name);
-        } else if (force) this.items.add(name);
-        else this.items.delete(name);
-      },
-      add(name) { this.items.add(name); },
-      contains(name) { return (name === 'step-fine' && fine) || this.items.has(name); }
-    },
-    listeners: {}, children: [],
-    addEventListener(name, callback) { this.listeners[name] = callback; },
-    setAttribute(name, val) { this.attributes[name] = val; },
-    focus() {},
-    click() { if (this.listeners.click) return this.listeners.click(); },
-    querySelector(sel) { return sel === 'span' ? childSpan : null; },
-    replaceChildren() { this.children = []; },
-    append(...children) { this.children.push(...children); }
-  };
-}
+const { element } = require('./helpers/element');
 
 async function loadRenderer({ brightnessError = null, contrastError = null, inputError = null, initialSettings = {}, prefersDark = null, initialMuted = false } = {}) {
   const nodes = new Map();
@@ -113,10 +84,14 @@ async function loadRenderer({ brightnessError = null, contrastError = null, inpu
   if (prefersDark !== null) {
     mockWindow.matchMedia = () => ({ matches: prefersDark, addEventListener() {} });
   }
-  vm.runInNewContext(fs.readFileSync(require.resolve('../src/renderer'), 'utf8'), {
+  const context = vm.createContext({
     window: mockWindow, document, console, clearTimeout() {},
     setTimeout(callback) { wheelCallback = callback; }
   });
+  // Same scripts, in the same order, as index.html.
+  for (const [, script] of fs.readFileSync(require.resolve('../src/index.html'), 'utf8').matchAll(/<script src="([^"]+)"/g)) {
+    vm.runInContext(fs.readFileSync(require.resolve(`../src/${script}`), 'utf8'), context);
+  }
   await new Promise(resolve => setImmediate(resolve));
   await new Promise(resolve => setImmediate(resolve));
   await new Promise(resolve => setImmediate(resolve));
