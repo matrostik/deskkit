@@ -132,3 +132,14 @@ for (const output of ['{}', 'null', '[]', '{"current":"50"}', '{"current":101}',
     await assert.rejects(backend.execute({ feature: 'volume', operation: 'read' }), /Invalid monitor response/);
   });
 }
+
+test('the Windows helper runs PowerShell by absolute path', async () => {
+  const programs = [];
+  const exec = (program, _args, _options, callback) => {
+    programs.push(program);
+    callback(new Error('stop here'), '', '');
+  };
+  const backend = createMonitorBackend({ platform: 'win32', exec, logError() {} });
+  await assert.rejects(backend.execute({ feature: 'volume', operation: 'read' }));
+  assert.match(programs[0], /^[A-Z]:\\.+\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe$/i);
+});

@@ -3,6 +3,7 @@ const { execFile } = require('node:child_process');
 const path = require('node:path');
 const { createWindowsBackend } = require('./windows');
 const { createMacBackend } = require('./macos');
+const { powershellPath } = require('./powershell');
 const { sanitizeErrorMessage } = require('./errors');
 const { LEVEL_FEATURES } = require('./operations');
 
@@ -15,7 +16,7 @@ const PLATFORMS = Object.freeze({
     name: 'Windows DDC/CI (dxva2)',
     systemName: 'Windows',
     capabilities: { mute: true, power: true },
-    helper: 'powershell.exe',
+    helper: powershellPath(),
     create: createWindowsBackend
   },
   darwin: {

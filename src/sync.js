@@ -2,6 +2,7 @@
 const { spawn, execFile } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
+const { powershellPath } = require('./powershell');
 
 const MAC_VOLUME_SCRIPT = [
   'set s to get volume settings',
@@ -43,7 +44,7 @@ function createOsAudioSync(options = {}) {
   let lastMacMuted = null;
 
   if (platform === 'win32') {
-    const child = spawn('powershell.exe', [
+    const child = spawn(powershellPath(), [
       '-NoProfile',
       '-NonInteractive',
       '-ExecutionPolicy',
