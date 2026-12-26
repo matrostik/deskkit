@@ -25,12 +25,14 @@ function createFakeStore(initial) {
   };
 }
 
-function loadShortcuts() {
+function loadShortcuts({ platform = 'win32', winKeyLockSupported = true } = {}) {
   const callbacks = new Map();
   const writes = [];
   const features = [];
   const errors = [];
   const lockConfigs = [];
+  const sentMessages = [];
+  let shownCount = 0;
   const store = createFakeStore({ ...DEFAULTS, shortcutVolumeStep: 7, volumeStep: 3, shortcutBrightnessStep: 10, brightnessStep: 4 });
   let failRead = false;
   let trayMenu;
@@ -45,7 +47,16 @@ function loadShortcuts() {
         return true;
       } },
     Menu: { buildFromTemplate: template => template },
+    nativeImage: { createFromPath: file => ({ resize: size => ({ file, size }) }) },
+    nativeTheme: { themeSource: 'system', shouldUseDarkColors: false },
     dialog: { showErrorBox: (_title, message) => errors.push(message) }
+  };
+  const fakeWindow = {
+    isDestroyed: () => false,
+    show: () => { shownCount += 1; },
+    focus() {},
+    setBackgroundColor() {},
+    webContents: { send: (channel, payload) => sentMessages.push([channel, payload]) }
   };
   const backend = async ({ feature, operation, value }) => {
     if (failRead) throw new Error('Monitor unavailable');
@@ -55,25 +66,38 @@ function loadShortcuts() {
   };
   const context = vm.createContext({
     require: name => name === 'electron' ? electron : name === './backend' ? { createMonitorBackend: () => ({ capabilities: {}, execute: backend }) }
-      : name === './win-key-lock' ? { createWinKeyLock: () => ({ supported: true, apply: config => lockConfigs.push(config) }) }
+      : name === './win-key-lock' ? { createWinKeyLock: () => ({ supported: winKeyLockSupported, apply: config => lockConfigs.push(config) }) }
       : name.startsWith('.') ? require(path.join('../src', name)) : require(name),
-    process: { platform: 'win32', argv: [] }, __dirname: path.resolve('src'), console,
-    store
+    process: { platform, argv: [] }, __dirname: path.resolve('src'), console,
+    store, fakeWindow
   });
   vm.runInContext(fs.readFileSync(require.resolve('../src/main'), 'utf8'), context);
-  vm.runInContext('settingsStore = store; shortcuts.enable(store.get().shortcuts);', context);
+  vm.runInContext('settingsStore = store; window = fakeWindow; shortcuts.enable(store.get().shortcuts);', context);
+  function getTrayMenu() {
+    context.fakeTray = { setContextMenu: menu => { trayMenu = menu; } };
+    vm.runInContext('tray = fakeTray; buildTrayMenu();', context);
+    return trayMenu;
+  }
   return {
-    callbacks, writes, features, errors, lockConfigs,
+    callbacks, writes, features, errors, lockConfigs, sentMessages,
+    shownCount: () => shownCount,
     saved: store.saved, failSave: store.failSave, update: store.preset,
     register: () => vm.runInContext('shortcuts.enable(settingsStore.get().shortcuts);', context),
     settings: store.get,
+    getTrayMenu,
+    trayIcon: () => vm.runInContext('trayIcon()', context),
     // Click a tray menu item the way Electron does, with the checkbox already toggled.
     clickTray(label) {
-      context.fakeTray = { setContextMenu: menu => { trayMenu = menu; } };
-      vm.runInContext('tray = fakeTray; buildTrayMenu();', context);
-      const item = trayMenu.find(entry => entry.label === label);
+      const menu = getTrayMenu();
+      const item = menu.find(entry => entry.label === label);
       item.click({ checked: !item.checked });
       return trayMenu.find(entry => entry.label === label).checked;
+    },
+    clickTraySubmenu(label, optionLabel) {
+      const menu = getTrayMenu();
+      const option = menu.find(entry => entry.label === label).submenu.find(entry => entry.label === optionLabel);
+      option.click();
+      return trayMenu.find(entry => entry.label === label).submenu.find(entry => entry.label === optionLabel).checked;
     },
     updateSettings: patch => {
       context.patch = patch;
@@ -199,4 +223,71 @@ test('the tray turns the Windows key lock on, and unrelated settings leave it al
     { enabled: true, keys: 'left', when: 'fullscreen' },
     { enabled: true, keys: 'both', when: 'fullscreen' }
   ]);
+});
+
+test('tray menu groups Monitor, Gaming and Settings and omits Gaming when unsupported', () => {
+  const win = loadShortcuts({ winKeyLockSupported: true });
+  const winLabels = Array.from(win.getTrayMenu(), item => item.label).filter(Boolean);
+  assert.deepEqual(winLabels, [
+    'Show DeskKit',
+    'Monitor',
+    'Global shortcuts',
+    'Sync with system volume',
+    'Monitor settings…',
+    'Gaming',
+    'Windows key lock',
+    'Keys to block',
+    'When to block',
+    'Open Gaming',
+    'Appearance',
+    'Settings…',
+    'Quit'
+  ]);
+
+  const mac = loadShortcuts({ platform: 'darwin', winKeyLockSupported: false });
+  const macLabels = Array.from(mac.getTrayMenu(), item => item.label).filter(Boolean);
+  assert.deepEqual(macLabels, [
+    'Show DeskKit',
+    'Monitor',
+    'Global shortcuts',
+    'Sync with system volume',
+    'Monitor settings…',
+    'Appearance',
+    'Settings…',
+    'Quit'
+  ]);
+});
+
+test('tray Gaming submenus and section shortcuts save settings and open the matching view', () => {
+  const ui = loadShortcuts();
+  assert.equal(ui.clickTraySubmenu('Keys to block', 'Both'), true);
+  assert.equal(ui.clickTraySubmenu('When to block', 'Always'), true);
+  assert.equal(ui.clickTraySubmenu('Appearance', 'Dark'), true);
+  assert.deepEqual(ui.errors, []);
+  assert.deepEqual(ui.saved, [
+    { winKeyLockKeys: 'both' },
+    { winKeyLockWhen: 'always' },
+    { theme: 'dark' }
+  ]);
+
+  ui.clickTray('Monitor settings…');
+  ui.clickTray('Open Gaming');
+  ui.clickTray('Settings…');
+  assert.equal(ui.shownCount(), 3);
+  assert.deepEqual(ui.sentMessages.filter(([channel]) => channel === 'open-settings'), [
+    ['open-settings', 'monitorSettings'],
+    ['open-settings', 'gaming'],
+    ['open-settings', 'settings']
+  ]);
+});
+
+test('tray icon uses icon.ico on Windows and tray-icon.png on other platforms', () => {
+  const win = loadShortcuts({ platform: 'win32' });
+  assert.equal(win.trayIcon(), path.resolve('src', 'icon.ico'));
+
+  const mac = loadShortcuts({ platform: 'darwin' });
+  const macIcon = mac.trayIcon();
+  assert.equal(macIcon.file, path.resolve('src', 'tray-icon.png'));
+  assert.equal(macIcon.size.width, 16);
+  assert.equal(macIcon.size.height, 16);
 });

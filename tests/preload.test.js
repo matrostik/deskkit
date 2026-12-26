@@ -59,6 +59,8 @@ test('push subscriptions pass on the value without the Electron event', () => {
   monitor.onChanged(value => seen.push(['volume', value]));
   monitor.brightness.onChanged(value => seen.push(['brightness', value]));
   monitor.contrast.onChanged(value => seen.push(['contrast', value]));
+  monitor.onOpenSettings(section => seen.push(['open-settings', section]));
   for (const feature of ['volume', 'brightness', 'contrast']) push(`${feature}-changed`, { current: 10 });
-  assert.deepEqual(seen.map(([feature, value]) => [feature, value.current]), [['volume', 10], ['brightness', 10], ['contrast', 10]]);
+  push('open-settings', 'monitorSettings');
+  assert.deepEqual(seen.map(([feature, value]) => [feature, value?.current ?? value]), [['volume', 10], ['brightness', 10], ['contrast', 10], ['open-settings', 'monitorSettings']]);
 });

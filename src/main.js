@@ -273,13 +273,48 @@ function changeSettingFromTray(patch) {
   if (message) dialog.showErrorBox(APP_NAME, message);
 }
 
+const WIN_KEY_LOCK_KEY_OPTIONS = [['left', 'Left'], ['right', 'Right'], ['both', 'Both']];
+const WIN_KEY_LOCK_WHEN_OPTIONS = [['fullscreen', 'Full-screen apps'], ['always', 'Always']];
+const THEME_OPTIONS = [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']];
+
+function openSectionFromTray(section) {
+  showWindow();
+  sendToWindow('open-settings', section);
+}
+
+function radioSubmenu(setting, options, current) {
+  return options.map(([value, label]) => ({
+    label,
+    type: 'radio',
+    checked: current === value,
+    click: () => changeSettingFromTray({ [setting]: value })
+  }));
+}
+
+function gamingTrayItems(settings) {
+  if (!winKeyLock.supported) return [];
+  return [
+    { type: 'separator' },
+    { label: 'Gaming', enabled: false },
+    {
+      label: 'Windows key lock',
+      type: 'checkbox',
+      checked: settings.winKeyLockEnabled,
+      click: item => changeSettingFromTray({ winKeyLockEnabled: item.checked })
+    },
+    { label: 'Keys to block', submenu: radioSubmenu('winKeyLockKeys', WIN_KEY_LOCK_KEY_OPTIONS, settings.winKeyLockKeys) },
+    { label: 'When to block', submenu: radioSubmenu('winKeyLockWhen', WIN_KEY_LOCK_WHEN_OPTIONS, settings.winKeyLockWhen) },
+    { label: 'Open Gaming', click: () => openSectionFromTray('gaming') }
+  ];
+}
+
 function buildTrayMenu() {
   if (!tray) return;
   const settings = settingsStore.get();
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: `Show ${APP_NAME}`, click: showWindow },
-    { label: 'Settings…', click: () => { showWindow(); sendToWindow('open-settings'); } },
     { type: 'separator' },
+    { label: 'Monitor', enabled: false },
     {
       label: 'Global shortcuts',
       type: 'checkbox',
@@ -292,21 +327,11 @@ function buildTrayMenu() {
       checked: settings.syncOsVolume,
       click: item => changeSettingFromTray({ syncOsVolume: item.checked })
     },
-    ...(winKeyLock.supported ? [{
-      label: 'Windows key lock',
-      type: 'checkbox',
-      checked: settings.winKeyLockEnabled,
-      click: item => changeSettingFromTray({ winKeyLockEnabled: item.checked })
-    }] : []),
-    {
-      label: 'Appearance',
-      submenu: [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']].map(([value, label]) => ({
-        label,
-        type: 'radio',
-        checked: settings.theme === value,
-        click: () => changeSettingFromTray({ theme: value })
-      }))
-    },
+    { label: 'Monitor settings…', click: () => openSectionFromTray('monitorSettings') },
+    ...gamingTrayItems(settings),
+    { type: 'separator' },
+    { label: 'Appearance', submenu: radioSubmenu('theme', THEME_OPTIONS, settings.theme) },
+    { label: 'Settings…', click: () => openSectionFromTray('settings') },
     { type: 'separator' },
     { label: 'Quit', click: () => { quitting = true; app.quit(); } }
   ]));
@@ -325,11 +350,19 @@ function applyDockIcon() {
   if (!image.isEmpty()) app.dock.setIcon(image);
 }
 
-function createTray() {
+function trayIcon() {
+  // Pass the multi-resolution .ico on Windows so the shell picks the sharp size for the taskbar DPI.
+  if (process.platform === 'win32') {
+    const icoPath = path.join(__dirname, 'icon.ico');
+    if (fs.existsSync(icoPath)) return icoPath;
+  }
   const trayIconPath = path.join(__dirname, 'tray-icon.png');
   const iconPath = fs.existsSync(trayIconPath) ? trayIconPath : path.join(__dirname, 'icon.png');
-  const icon = nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16 });
-  tray = new Tray(icon);
+  return nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16 });
+}
+
+function createTray() {
+  tray = new Tray(trayIcon());
   tray.setToolTip(APP_NAME);
   tray.on('click', () => { if (window.isVisible()) window.hide(); else showWindow(); });
   buildTrayMenu();
