@@ -29,6 +29,7 @@ contextBridge.exposeInMainWorld('monitor', {
   getSettings: () => ipcRenderer.invoke('settings-get'),
   setSettings: patch => ipcRenderer.invoke('settings-set', patch),
   onSettingsChanged: callback => ipcRenderer.on('settings-changed', (_event, value) => callback(value)),
+  onWinKeyLockChanged: callback => ipcRenderer.on('win-key-lock-changed', (_event, value) => callback(value)),
   onOpenSettings: callback => ipcRenderer.on('open-settings', () => callback()),
   getAppInfo: () => ipcRenderer.invoke('app-info'),
   openUserData: () => ipcRenderer.invoke('open-user-data'),

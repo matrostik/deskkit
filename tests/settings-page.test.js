@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const { DEFAULTS, THEMES, MAIN_TABS } = require('../src/settings');
+const { DEFAULTS, THEMES, MAIN_TABS, WIN_KEY_LOCK_KEYS, WIN_KEY_LOCK_WHEN } = require('../src/settings');
 
 // index.html shows defaults before settings load. These checks stop it drifting from src/settings.js.
 const page = fs.readFileSync(require.resolve('../src/index.html'), 'utf8');
@@ -26,6 +26,11 @@ test('theme and startup view choices match the allowed values', () => {
   assert.deepEqual(valuesOf('theme'), [...THEMES]);
   assert.deepEqual(valuesOf('defaultMainTab'), [...MAIN_TABS]);
   assert.deepEqual(withAttribute('data-main-tab').map(tag => tag['data-main-tab']), [...MAIN_TABS]);
+});
+
+test('Windows key lock choices match the allowed values', () => {
+  assert.deepEqual(valuesOf('winKeyLockKeys'), [...WIN_KEY_LOCK_KEYS]);
+  assert.deepEqual(valuesOf('winKeyLockWhen'), [...WIN_KEY_LOCK_WHEN]);
 });
 
 test('port controls match the default ports and names', () => {

@@ -28,6 +28,9 @@ const settingsBack = $('#settings-back');
 const settingsNotice = $('#settings-notice');
 const themeRadios = $$('input[name="theme"]');
 const defaultTabRadios = $$('input[name="defaultMainTab"]');
+const winKeyLockToggle = $('#win-key-lock-toggle');
+const winKeyLockKeyRadios = $$('input[name="winKeyLockKeys"]');
+const winKeyLockWhenRadios = $$('input[name="winKeyLockWhen"]');
 const settingSwitches = $$('.switch[data-setting]');
 const stepInputs = $$('.step-input[data-setting]');
 
@@ -52,8 +55,9 @@ let currentInput = null;
 let inputBusy = false;
 let inputConnected = false;
 let settings = null;
-let capabilities = { launchAtLogin: false, mute: false, power: false }; // Until the main process reports them.
+let capabilities = { launchAtLogin: false, mute: false, power: false, winKeyLock: false }; // Until the main process reports them.
 let shortcutNotice = null;
+let winKeyLock = null; // { state, error } from the main process
 let appInfo = null;
 
 // ---------------------------------------------------------------------------
@@ -356,6 +360,60 @@ function shortcutDescription(current) {
 }
 
 // ---------------------------------------------------------------------------
+// Windows key lock
+// ---------------------------------------------------------------------------
+
+const WIN_KEY_NAMES = { left: 'Left Windows key', right: 'Right Windows key', both: 'Both Windows keys' };
+const WIN_KEY_LOCK_HINTS = {
+  fullscreen: 'Blocks only while a full-screen app is in front. For windowed games, use Always.',
+  always: 'Blocks for as long as the lock is on, including on the desktop.'
+};
+
+function winKeyLockText() {
+  const keys = WIN_KEY_NAMES[settings?.winKeyLockKeys];
+  switch (winKeyLock?.state) {
+    case 'starting': return 'Starting…';
+    case 'armed': return `${keys}: waiting for a full-screen app`;
+    case 'blocking': return `${keys} blocked now`;
+    case 'error': return winKeyLock.error;
+    default: return 'Off';
+  }
+}
+
+function renderWinKeyLock() {
+  const supported = !!capabilities.winKeyLock;
+  winKeyLockToggle.hidden = !supported;
+  $('#settings-tab-gaming').hidden = !supported;
+  if (!supported || !settings) return;
+
+  const text = winKeyLockText();
+  winKeyLockToggle.dataset.state = winKeyLock?.state || 'off';
+  winKeyLockToggle.title = `Windows key lock: ${text}`;
+  winKeyLockToggle.setAttribute('aria-pressed', String(settings.winKeyLockEnabled));
+  $('#win-key-lock-status').textContent = text;
+  $('#win-key-lock-hint').textContent = WIN_KEY_LOCK_HINTS[settings.winKeyLockWhen];
+  winKeyLockKeyRadios.forEach(radio => { radio.checked = radio.value === settings.winKeyLockKeys; });
+  winKeyLockWhenRadios.forEach(radio => { radio.checked = radio.value === settings.winKeyLockWhen; });
+}
+
+winKeyLockToggle.addEventListener('click', () => (
+  saveSetting({ winKeyLockEnabled: !settings?.winKeyLockEnabled }, winKeyLockToggle)
+));
+
+winKeyLockKeyRadios.forEach(radio => radio.addEventListener('change', () => {
+  if (radio.checked) saveSetting({ winKeyLockKeys: radio.value });
+}));
+
+winKeyLockWhenRadios.forEach(radio => radio.addEventListener('change', () => {
+  if (radio.checked) saveSetting({ winKeyLockWhen: radio.value });
+}));
+
+window.monitor.onWinKeyLockChanged(next => {
+  winKeyLock = next;
+  renderWinKeyLock();
+});
+
+// ---------------------------------------------------------------------------
 // Settings
 // ---------------------------------------------------------------------------
 
@@ -384,6 +442,7 @@ function renderSettings() {
   stepInputs.forEach(input => { input.value = settings[input.dataset.setting]; });
   levelControls.forEach(control => control.labelSteps());
   syncThemeToggle();
+  renderWinKeyLock();
 
   // Render Port Configuration in Settings & Main view
   if (settings.ports) {
@@ -525,7 +584,7 @@ document.addEventListener('keydown', e => {
 
 async function loadSettings() {
   try {
-    ({ settings, capabilities, shortcutNotice } = await window.monitor.getSettings());
+    ({ settings, capabilities, shortcutNotice, winKeyLock } = await window.monitor.getSettings());
     syncInputControls();
     if (standbyBtn && !capabilities.power) standbyBtn.title = NOT_AVAILABLE;
     if (!capabilities.mute) muteButton.title = speakerIconBtn.title = NOT_AVAILABLE;
@@ -551,6 +610,7 @@ function formatSupportedFeatures(caps) {
   const features = ['Volume', 'Brightness', 'Contrast', 'Inputs'];
   if (caps?.mute) features.push('Mute');
   if (caps?.power) features.push('Power');
+  if (caps?.winKeyLock) features.push('Windows key lock');
   return features.join(', ');
 }
 

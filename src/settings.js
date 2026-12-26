@@ -4,6 +4,8 @@ const path = require('node:path');
 
 const THEMES = Object.freeze(['system', 'light', 'dark']);
 const MAIN_TABS = Object.freeze(['all', 'audio', 'picture', 'inputs']);
+const WIN_KEY_LOCK_KEYS = Object.freeze(['left', 'right', 'both']);
+const WIN_KEY_LOCK_WHEN = Object.freeze(['fullscreen', 'always']);
 
 const DEFAULT_PORTS = Object.freeze({
   15: Object.freeze({ enabled: true, label: 'DisplayPort 1' }),
@@ -26,6 +28,9 @@ const DEFAULTS = Object.freeze({
   shortcutsEnabled: false,
   syncOsVolume: true,
   defaultMainTab: 'all',
+  winKeyLockEnabled: false,
+  winKeyLockKeys: 'left',
+  winKeyLockWhen: 'fullscreen',
   volumeStep: 1,
   largeVolumeStep: 5,
   shortcutVolumeStep: 2,
@@ -38,7 +43,14 @@ const DEFAULTS = Object.freeze({
   shortcuts: DEFAULT_SHORTCUTS
 });
 
-const BOOLEAN_KEYS = ['launchAtLogin', 'startHidden', 'shortcutsEnabled', 'syncOsVolume'];
+const BOOLEAN_KEYS = ['launchAtLogin', 'startHidden', 'shortcutsEnabled', 'syncOsVolume', 'winKeyLockEnabled'];
+// Settings that hold one of a fixed list of values.
+const CHOICES = Object.freeze({
+  theme: THEMES,
+  defaultMainTab: MAIN_TABS,
+  winKeyLockKeys: WIN_KEY_LOCK_KEYS,
+  winKeyLockWhen: WIN_KEY_LOCK_WHEN
+});
 const STEP_KEYS = [
   'volumeStep', 'largeVolumeStep', 'shortcutVolumeStep',
   'brightnessStep', 'largeBrightnessStep', 'shortcutBrightnessStep',
@@ -77,8 +89,9 @@ function normalize(raw) {
     ports: clonePorts(source.ports),
     shortcuts: cloneShortcuts(source.shortcuts)
   };
-  if (THEMES.includes(source.theme)) result.theme = source.theme;
-  if (MAIN_TABS.includes(source.defaultMainTab)) result.defaultMainTab = source.defaultMainTab;
+  for (const [key, allowed] of Object.entries(CHOICES)) {
+    if (allowed.includes(source[key])) result[key] = source[key];
+  }
   for (const key of BOOLEAN_KEYS) {
     if (typeof source[key] === 'boolean') result[key] = source[key];
   }
@@ -93,10 +106,8 @@ function validatePatch(patch) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new TypeError('Invalid settings update');
   const clean = {};
   for (const [key, value] of Object.entries(patch)) {
-    if (key === 'theme') {
-      if (!THEMES.includes(value)) throw new TypeError(`Invalid theme: ${value}`);
-    } else if (key === 'defaultMainTab') {
-      if (!MAIN_TABS.includes(value)) throw new TypeError(`Invalid defaultMainTab: ${value}`);
+    if (Object.hasOwn(CHOICES, key)) {
+      if (!CHOICES[key].includes(value)) throw new TypeError(`Invalid ${key}: ${value}`);
     } else if (BOOLEAN_KEYS.includes(key)) {
       if (typeof value !== 'boolean') throw new TypeError(`Invalid value for ${key}`);
     } else if (STEP_KEYS.includes(key)) {
@@ -216,6 +227,8 @@ module.exports = {
   DEFAULT_SHORTCUTS,
   THEMES,
   MAIN_TABS,
+  WIN_KEY_LOCK_KEYS,
+  WIN_KEY_LOCK_WHEN,
   normalize,
   validatePatch,
   migrateLegacySettings,

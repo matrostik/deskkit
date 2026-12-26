@@ -25,6 +25,12 @@
       </div>
 
       <div class="titlebar-right">
+        <button class="titlebar-btn win-key-lock-btn" id="win-key-lock-toggle" aria-label="Windows key lock" aria-pressed="false" hidden>
+          <svg class="icon" viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true">
+            <path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/>
+          </svg>
+          <i class="win-key-lock-dot" aria-hidden="true"></i>
+        </button>
         <button class="titlebar-btn" id="theme-toggle" aria-label="Switch light or dark theme" title="Switch light or dark theme">
           <svg class="icon" id="theme-icon-sun" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" hidden>
             <circle cx="12" cy="12" r="4"/>
@@ -222,6 +228,7 @@
           <button class="settings-tab active" data-tab="general" role="tab" aria-selected="true" aria-controls="pane-general">General</button>
           <button class="settings-tab" data-tab="levels" role="tab" aria-selected="false" aria-controls="pane-levels">Levels &amp; Ports</button>
           <button class="settings-tab" data-tab="shortcuts" role="tab" aria-selected="false" aria-controls="pane-shortcuts">Shortcuts</button>
+          <button class="settings-tab" id="settings-tab-gaming" data-tab="gaming" role="tab" aria-selected="false" aria-controls="pane-gaming" hidden>Gaming</button>
           <button class="settings-tab" data-tab="about" role="tab" aria-selected="false" aria-controls="pane-about">About</button>
         </nav>
 
@@ -421,6 +428,43 @@
               <div class="notice" id="shortcut-notice" role="alert" hidden></div>
               <div class="shortcut-hint-text">
                 Electron accelerator syntax (e.g. <code>CommandOrControl+Alt+Up</code>). Shift is added automatically for fine steps.
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab: Gaming -->
+          <div class="settings-pane" id="pane-gaming" role="tabpanel" hidden>
+            <div class="settings-group">
+              <div class="group-label">Windows key lock</div>
+              <div class="settings-list">
+                <label class="toggle-row">
+                  <span class="toggle-text">
+                    <span class="toggle-title">Block the Windows key</span>
+                    <span class="toggle-desc" id="win-key-lock-status" role="status">Off</span>
+                  </span>
+                  <input type="checkbox" class="switch" role="switch" data-setting="winKeyLockEnabled">
+                </label>
+              </div>
+            </div>
+
+            <div class="settings-group">
+              <div class="group-label" id="win-key-lock-keys-label">Keys to block</div>
+              <div class="segmented" role="radiogroup" aria-labelledby="win-key-lock-keys-label">
+                <label class="segment"><input type="radio" name="winKeyLockKeys" value="left"><span>Left</span></label>
+                <label class="segment"><input type="radio" name="winKeyLockKeys" value="right"><span>Right</span></label>
+                <label class="segment"><input type="radio" name="winKeyLockKeys" value="both"><span>Both</span></label>
+              </div>
+            </div>
+
+            <div class="settings-group">
+              <div class="group-label" id="win-key-lock-when-label">When to block</div>
+              <div class="segmented segmented-2" role="radiogroup" aria-labelledby="win-key-lock-when-label">
+                <label class="segment"><input type="radio" name="winKeyLockWhen" value="fullscreen"><span>Full-screen apps</span></label>
+                <label class="segment"><input type="radio" name="winKeyLockWhen" value="always"><span>Always</span></label>
+              </div>
+              <div class="shortcut-hint-text" id="win-key-lock-hint"></div>
+              <div class="shortcut-hint-text">
+                While a key is blocked, its shortcuts (such as <code>Win+D</code>) do not work. Blocking stops when DeskKit quits.
               </div>
             </div>
           </div>

@@ -29,6 +29,15 @@ test('defaultMainTab validation and normalization', () => {
   assert.throws(() => validatePatch({ defaultMainTab: 'other' }), /Invalid defaultMainTab/);
 });
 
+test('Windows key lock is off by default and accepts only known choices', () => {
+  const { winKeyLockEnabled, winKeyLockKeys, winKeyLockWhen } = normalize({ winKeyLockKeys: 'middle', winKeyLockWhen: 1 });
+  assert.deepEqual({ winKeyLockEnabled, winKeyLockKeys, winKeyLockWhen }, { winKeyLockEnabled: false, winKeyLockKeys: 'left', winKeyLockWhen: 'fullscreen' });
+  const patch = { winKeyLockEnabled: true, winKeyLockKeys: 'both', winKeyLockWhen: 'always' };
+  assert.deepEqual(validatePatch(patch), patch);
+  assert.throws(() => validatePatch({ winKeyLockKeys: 'middle' }), /Invalid winKeyLockKeys/);
+  assert.throws(() => validatePatch({ winKeyLockWhen: 'never' }), /Invalid winKeyLockWhen/);
+});
+
 test('ports and shortcuts validation and normalization', () => {
   assert.deepEqual(normalize({}).ports, DEFAULT_PORTS);
   assert.deepEqual(normalize({}).shortcuts, DEFAULT_SHORTCUTS);
