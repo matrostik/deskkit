@@ -22,9 +22,7 @@ contextBridge.exposeInMainWorld('monitor', {
     set: value => ipcRenderer.invoke('input', { operation: 'set', value })
   },
   power: {
-    read: () => ipcRenderer.invoke('power', { operation: 'read' }),
-    standby: () => ipcRenderer.invoke('power', { operation: 'set', value: 4 }),
-    on: () => ipcRenderer.invoke('power', { operation: 'set', value: 1 })
+    standby: () => ipcRenderer.invoke('power', { operation: 'set', value: 4 })
   },
   minimize: () => ipcRenderer.invoke('window-minimize'),
   close: () => ipcRenderer.invoke('window-close'),

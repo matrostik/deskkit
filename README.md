@@ -142,7 +142,6 @@ npm run dist:mac
 │   ├── probe-volume.ps1  # Read-only DDC/CI probe script
 │   └── windows-volume.ps1# Windows DDC/CI volume/mute control script
 ├── src/                  # Main Electron application source
-│   ├── controller.js     # State and action dispatching
 │   ├── macos.js          # macOS m1ddc bridge & display matching
 │   ├── main.js           # Electron main process & tray lifecycle
 │   ├── monitor-controller.js # Command queue, volume policy and system volume sync

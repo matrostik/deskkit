@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const { DEFAULTS } = require('../src/settings');
+const { loadBridge } = require('./helpers/bridge');
 
 function element(dataset = {}, id = '') {
   const fine = Math.abs(Number(dataset.step)) === 1;
@@ -65,41 +66,31 @@ async function loadRenderer({ brightnessError = null, contrastError = null, inpu
   const inputWrites = [];
   const powerWrites = [];
   const settingPatches = [];
-  let settingsChanged;
   let failSave = false;
   let wheelCallback;
-  const monitor = {
-    platform: 'win32', read: async () => ({ current: 50, muted: initialMuted }),
-    mute: async muted => { muteWrites.push(muted); return { current: 50, muted }; },
-    set: async value => { writes.push(value); return { current: value, muted: false }; },
-    getSettings: async () => ({ settings, capabilities: { launchAtLogin: true } }),
-    setSettings: async patch => {
+  // Answer one feature channel the way the main process does.
+  const feature = (readResult, setWrites, { error = null, reply = {} } = {}) => ({ operation, value }) => {
+    if (error) throw new Error(error);
+    if (operation === 'read') return readResult;
+    if (operation === 'set') { setWrites.push(value); return { current: value, requested: value, ...reply }; }
+    muteWrites.push(operation === 'mute');
+    return { ...readResult, muted: operation === 'mute' };
+  };
+  const bridge = loadBridge({
+    volume: feature({ current: 50, muted: initialMuted }, writes, { reply: { muted: false } }),
+    brightness: feature({ current: 75, requested: null }, brightnessWrites, { error: brightnessError }),
+    contrast: feature({ current: 70, requested: null }, contrastWrites, { error: contrastError }),
+    input: feature({ current: 15, maximum: 18 }, inputWrites, { error: inputError }),
+    power: feature({ current: 1, maximum: 5 }, powerWrites),
+    'settings-get': () => ({ settings, capabilities: { launchAtLogin: true } }),
+    'settings-set': patch => {
       if (failSave) throw new Error('Could not save settings');
-      settingPatches.push({ ...patch });
+      settingPatches.push(patch);
       settings = { ...settings, ...patch };
       return { settings };
     },
-    brightness: {
-      read: async () => { if (brightnessError) throw new Error(brightnessError); return { current: 75, requested: null }; },
-      set: async value => { brightnessWrites.push(value); return { current: value, requested: value }; },
-      onChanged() {}
-    },
-    contrast: {
-      read: async () => { if (contrastError) throw new Error(contrastError); return { current: 70, requested: null }; },
-      set: async value => { contrastWrites.push(value); return { current: value, requested: value }; },
-      onChanged() {}
-    },
-    input: {
-      read: async () => { if (inputError) throw new Error(inputError); return { current: 15, maximum: 18 }; },
-      set: async value => { inputWrites.push(value); return { current: value, maximum: 18 }; }
-    },
-    power: {
-      read: async () => ({ current: 1, maximum: 5 }),
-      standby: async () => { powerWrites.push(4); return { current: 4, maximum: 5 }; },
-      on: async () => { powerWrites.push(1); return { current: 1, maximum: 5 }; }
-    },
-    onChanged() {}, onOpenSettings() {}, onSettingsChanged(callback) { settingsChanged = callback; }
-  };
+    'app-info': () => ({ name: 'Monitron', version: '0.0.0', platform: 'win32' })
+  });
   const document = {
     querySelector: get,
     querySelectorAll: selector => ({
@@ -118,7 +109,7 @@ async function loadRenderer({ brightnessError = null, contrastError = null, inpu
     })[selector] || [],
     createElement: () => element(), documentElement: element(), body: element(), addEventListener() {}
   };
-  const mockWindow = { monitor };
+  const mockWindow = { monitor: bridge.monitor };
   if (prefersDark !== null) {
     mockWindow.matchMedia = () => ({ matches: prefersDark, addEventListener() {} });
   }
@@ -133,8 +124,8 @@ async function loadRenderer({ brightnessError = null, contrastError = null, inpu
   return {
     get, buttons, brightnessButtons, contrastButtons, inputChips, inputs,
     mainTabs, defaultTabRadios, tabs, panes, portEnableCbs, portNameInputs, shortcutKeyInputs,
-    writes, muteWrites, brightnessWrites, contrastWrites, inputWrites, powerWrites, settingPatches, monitor,
-    changeSettings: settingsChanged, flushWheel: () => wheelCallback(), failSave: () => { failSave = true; }
+    writes, muteWrites, brightnessWrites, contrastWrites, inputWrites, powerWrites, settingPatches,
+    push: bridge.push, changeSettings: next => bridge.push('settings-changed', next), flushWheel: () => wheelCallback(), failSave: () => { failSave = true; }
   };
 }
 
@@ -406,4 +397,13 @@ test('mute button unmutes a monitor that was already muted', async () => {
   await ui.get('#mute').listeners.click();
   assert.deepEqual(ui.muteWrites, [false]);
   assert.equal(ui.get('#status').textContent, 'DDC/CI ready');
+});
+
+test('level changes made outside the window update their cards', async () => {
+  const ui = await loadRenderer();
+  ui.push('volume-changed', { current: 33, muted: true });
+  ui.push('brightness-changed', { current: 44 });
+  ui.push('contrast-changed', { current: 55 });
+  assert.deepEqual(['#value', '#brightness-value', '#contrast-value'].map(id => ui.get(id).textContent), ['33%', '44%', '55%']);
+  assert.equal(ui.get('#mute-label').textContent, 'Unmute');
 });
