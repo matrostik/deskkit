@@ -177,6 +177,21 @@ test('tray Settings opens app settings, and Escape returns to the monitor from e
   assert.deepEqual(visibleViews(ui), ['main-view']);
 });
 
+test('tray section actions open Monitor settings and Gaming', async () => {
+  const ui = await loadRenderer({ capabilities: { winKeyLock: true } });
+  ui.push('open-settings', 'monitorSettings');
+  assert.deepEqual(visibleViews(ui), ['monitor-settings-view']);
+  assert.deepEqual(currentSections(ui), ['monitor']);
+
+  ui.push('open-settings', 'gaming');
+  assert.deepEqual(visibleViews(ui), ['gaming-view']);
+  assert.deepEqual(currentSections(ui), ['gaming']);
+
+  const mac = await loadRenderer({ capabilities: { winKeyLock: false } });
+  mac.push('open-settings', 'gaming');
+  assert.deepEqual(visibleViews(mac), ['settings-view']);
+});
+
 test('Escape does not leave the Gaming section', async () => {
   const ui = await loadRenderer({ capabilities: { winKeyLock: true } });
   ui.railButtons[1].click();

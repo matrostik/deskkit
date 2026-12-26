@@ -18,7 +18,7 @@ Repository: [https://github.com/matrostik/deskkit](https://github.com/matrostik/
 - **Windows Key Lock** (Windows): Blocks the left, right, or both Windows keys while you play, either only while a full-screen app is in front or for as long as the lock is on. Toggle it from the titlebar or tray. It is off by default, and quitting DeskKit always unblocks the keys.
 - **Platform Capability Detection**: Features unavailable on the current OS (such as hardware mute and standby/power on macOS `m1ddc`) are automatically disabled with an explanation.
 - **Titlebar Quick Actions & Themes**: Toggle Light/Dark mode or re-read all monitor levels right from the titlebar. Supports **System**, **Light**, and **Dark** themes.
-- **System Tray & Single-Instance Lifecycle**: Closing the window hides DeskKit to the tray. Right-click the tray icon to open the window, jump to Settings, toggle global shortcuts or system-volume sync, switch appearance, or quit. A single-instance lock prevents duplicate windows, and *Launch at login* stays aligned with the OS setting as source of truth.
+- **System Tray & Single-Instance Lifecycle**: Closing the window hides DeskKit to the tray. Right-click the tray icon to open the window, use the Monitor section (global shortcuts, system-volume sync, Monitor settings), Gaming section on Windows (Windows key lock, keys to block, when to block, Open Gaming), switch appearance, open Settings, or quit. A single-instance lock prevents duplicate windows, and *Launch at login* stays aligned with the OS setting as source of truth.
 - **Persistent Settings & Legacy Migration**: Preferences are stored in Electron's `userData/settings.json`. On first run, if no DeskKit settings file exists, DeskKit automatically copies an existing `Monitron` / `monitron` `settings.json` without removing the old file.
 - **Resilient DDC/CI Control & Error Handling**: Serializes bursts of changes per feature, retries transient DDC/CI errors and glitched readbacks, and strips PowerShell/Electron wrapper noise from UI notices.
 - **Hardware Diagnostics**: Includes a read-only probe script (`npm run probe`) plus **Config folder** and **Copy diagnostics** actions in **Settings → About**.
@@ -74,7 +74,7 @@ npm start
 ```
 
 - Closing the main window keeps DeskKit running in the system tray.
-- Right-click the tray icon to show the window, open Settings, toggle global shortcuts or system-volume sync, change appearance, or choose **Quit** to exit.
+- Right-click the tray icon to show the window, toggle Monitor options or open **Monitor settings…**, manage Windows key lock under **Gaming** (Windows), change appearance, open **Settings…**, or choose **Quit** to exit.
 
 ### Window Layout
 

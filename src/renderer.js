@@ -607,9 +607,17 @@ function closeMonitorSettings() {
 railButtons.forEach(button => button.addEventListener('click', () => showView(button.dataset.section)));
 monitorSettingsOpen.addEventListener('click', openMonitorSettings);
 monitorSettingsBack.addEventListener('click', closeMonitorSettings);
-window.monitor.onOpenSettings(() => {
-  showView('settings');
-  railSettings.focus({ preventScroll: true });
+window.monitor.onOpenSettings(section => {
+  if (section === 'monitorSettings') openMonitorSettings();
+  else if (section === 'gaming' && capabilities.winKeyLock) {
+    showView('gaming');
+    railGaming.focus({ preventScroll: true });
+  } else if (section === 'monitor') {
+    showView('monitor');
+  } else {
+    showView('settings');
+    railSettings.focus({ preventScroll: true });
+  }
 });
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
