@@ -150,7 +150,7 @@ function createOsAudioSync(options = {}) {
           try { parsed = JSON.parse(trimmed); } catch { continue; }
           if (parsed.type === 'error' && !reportedKeyError && onListenerError) {
             reportedKeyError = true;
-            onListenerError('Allow Monitron to receive keyboard volume keys in System Settings → Privacy & Security → Accessibility, then reopen the app.');
+            onListenerError('Allow DeskKit to receive keyboard volume keys in System Settings → Privacy & Security → Accessibility, then reopen the app.');
           }
           if (parsed.type === 'key' && !osVolumeAvailable && !stopped && onVolumeKey) {
             const direction = parsed.direction;

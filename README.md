@@ -1,37 +1,53 @@
-# Monitron
+# DeskKit
 
-Cross-platform desktop application (Electron) for hardware control of monitors via DDC/CI, specifically tested with the **LG 49WQ95C-W**.
+Cross-platform desktop utility toolkit (Electron) for hardware monitor control over DDC/CI, specifically tested with the **LG 49WQ95C-W**.
+
+Repository: [https://github.com/matrostik/deskkit](https://github.com/matrostik/deskkit)
 
 ## Features
 
-- **Segmented Main Navigation**: Easily switch between **All**, **Audio**, **Picture**, and **Inputs** category tabs with zero scroll clutter, or view everything together.
-- **Hardware Volume & Mute Control**: Adjusts volume and mute state directly on the monitor via DDC/CI rather than OS software attenuation.
-- **Hardware Brightness Control**: Adjusts the monitor backlight (VCP 0x10) from its own slider, independent of volume. If the monitor locks brightness (e.g. in HDR modes), only the brightness card reports the error.
-- **Hardware Contrast Control**: Adjusts monitor contrast (VCP 0x12) from its own slider with customizable fine/large steppers and preset chips.
-- **Hardware Input Source Switching & Customization**: Switch between DisplayPort 1/2, HDMI 1, and USB-C (VCP 0x60). Configure which ports are visible in the main view and set custom friendly names (e.g. "Work Mac", "Gaming PC").
-- **Display Standby / Power Control**: Put the display into low-power standby mode (VCP 0xD6) with one click.
-- **System Tray Integration**: Minimizes to system tray on window close to stay unobtrusively accessible; quit anytime from the tray menu.
-- **Customizable Global Shortcuts**: Configure custom key combinations for volume and brightness shortcuts, with automatic Shift fine-step modifiers.
-- **Tabbed Settings Architecture**: Clean, organized 4-tab settings modal (`General`, `Levels & Ports`, `Shortcuts`, `About`) with compact side-by-side step grids and startup view selection.
-- **Light & Dark Themes**: Follows the system appearance by default, or force Light / Dark in Settings.
-- **Persistent Settings**: Theme, default main view, startup behavior, step sizes, port names/visibility, shortcuts, and system-volume sync are saved and applied at startup.
-- **Hardware Diagnostics**: Read-only probing tool (`probe-volume.ps1`) to inspect monitor DDC/CI capabilities and active VCP codes.
-- **Multi-Platform Support**:
-  - **Windows**: Native DDC/CI control via Windows monitor API (`dxva2.dll`) invoked from PowerShell scripts.
-  - **macOS (Apple Silicon)**: Bundled [m1ddc](https://github.com/waydabber/m1ddc) helper communicating over Apple Silicon display I2C buses.
+- **Segmented Main Navigation**: Filter controls by **All**, **Audio**, **Picture**, and **Inputs** (mouse or `Left`/`Right` arrow keys), with a configurable default startup view.
+- **Hardware Volume & Mute Control**: Adjusts speaker volume (`VCP 0x62`) and mute state (`VCP 0x8D`) directly on the monitor rather than relying on OS software attenuation.
+- **Hardware Brightness & Contrast Control**: Independent sliders for monitor brightness (`VCP 0x10`) and contrast (`VCP 0x12`), sharing one level control with customizable fine/large steppers, `25 / 50 / 75 / 100` preset chips, arrow keys, and mouse wheel support. If a feature is locked by the monitor (for example HDR brightness), only that card shows the error.
+- **Input Source Switching & Custom Port Labels**: Switch between DisplayPort 1 (`15`), DisplayPort 2 (`16`), HDMI 1 (`17`), and USB-C (`18`) via `VCP 0x60`. Show/hide individual ports and assign custom friendly names (up to 24 characters).
+- **Display Standby / Power Control**: Put the display into low-power standby mode (`VCP 0xD6`) with one click (Windows).
+- **System Volume Sync & Alignment**: Keeps monitor volume and mute aligned with the OS volume (enabled by default). When sync starts, the lower of the two volumes wins (and both mute if either is muted) so the monitor never jumps louder.
+  - **Windows**: Bidirectional sync via `scripts/windows-audio-listener.ps1`.
+  - **macOS**: Polls macOS output volume; when the HDMI output has no system volume control, falls back to the compiled `scripts/mac-media-keys` Swift helper to listen for keyboard volume keys (requires Accessibility permission).
+- **Customizable Global Shortcuts**: Configure Electron accelerators for Volume Up/Down and Brightness Up/Down. `+Shift` fine-step variants are registered automatically unless another binding already claims that combo. Invalid, duplicate, or taken shortcuts are refused or reported in Settings without breaking working bindings, and active shortcuts are shown live in the footer.
+- **Platform Capability Detection**: Features unavailable on the current OS (such as hardware mute and standby/power on macOS `m1ddc`) are automatically disabled with an explanation.
+- **Titlebar Quick Actions & Themes**: Toggle Light/Dark mode or re-read all monitor levels right from the titlebar. Supports **System**, **Light**, and **Dark** themes.
+- **System Tray & Single-Instance Lifecycle**: Closing the window hides DeskKit to the tray. Right-click the tray icon to open the window, jump to Settings, toggle global shortcuts or system-volume sync, switch appearance, or quit. A single-instance lock prevents duplicate windows, and *Launch at login* stays aligned with the OS setting as source of truth.
+- **Persistent Settings & Legacy Migration**: Preferences are stored in Electron's `userData/settings.json`. On first run, if no DeskKit settings file exists, DeskKit automatically copies an existing `Monitron` / `monitron` `settings.json` without removing the old file.
+- **Resilient DDC/CI Control & Error Handling**: Serializes bursts of changes per feature, retries transient DDC/CI errors and glitched readbacks, and strips PowerShell/Electron wrapper noise from UI notices.
+- **Hardware Diagnostics**: Includes a read-only probe script (`npm run probe`) plus **Config folder** and **Copy diagnostics** actions in **Settings → About**.
+
+## Platform Support
+
+| Feature | Windows (`dxva2`) | macOS Apple Silicon (`m1ddc`) |
+| --- | :---: | :---: |
+| Volume (`VCP 0x62`) | Yes | Yes |
+| Brightness (`VCP 0x10`) | Yes | Yes |
+| Contrast (`VCP 0x12`) | Yes | Yes |
+| Input switch (`VCP 0x60`) | Yes | Yes |
+| Mute (`VCP 0x8D`) | Yes | No |
+| Standby / Power (`VCP 0xD6`) | Yes | No |
+| System volume sync | Yes (`windows-audio-listener.ps1`) | Yes (volume polling + `mac-media-keys` fallback) |
+| Global shortcuts | Yes | Yes |
+| Launch at login | Yes | Yes |
 
 ## Prerequisites
 
 - [Node.js](https://nodejs.org/) (v18 or higher recommended)
-- **Windows**: PowerShell 5.1+ / pwsh, physical DDC/CI-capable connection (DisplayPort, HDMI, or USB-C supporting DDC/CI pass-through).
-- **macOS**: Apple Silicon Mac (M1/M2/M3/M4) and Apple Command Line Tools (`xcode-select --install`) to compile the bundled `m1ddc` helper.
+- **Windows**: PowerShell 5.1+ / `pwsh` and a DDC/CI-capable connection (DisplayPort, HDMI, or USB-C supporting DDC/CI pass-through).
+- **macOS**: Apple Silicon Mac (M1/M2/M3/M4) and Apple Command Line Tools (`xcode-select --install`) to compile the bundled `m1ddc` utility and `mac-media-keys` helper.
 
 ## Installation
 
 ```bash
 # Clone the repository
-git clone <repository-url>
-cd monitron
+git clone https://github.com/matrostik/deskkit.git
+cd deskkit
 
 # Install dependencies
 npm install
@@ -39,11 +55,13 @@ npm install
 
 ### macOS Build Step
 
-On Apple Silicon macOS, compile the bundled `m1ddc` utility before launching:
+On Apple Silicon macOS, compile both the bundled `m1ddc` helper and the `mac-media-keys` Swift listener before launching:
 
 ```bash
 npm run build:mac
 ```
+
+If macOS blocks keyboard volume keys on an HDMI output without system volume, allow **DeskKit** in **System Settings → Privacy & Security → Accessibility**, then reopen the app.
 
 ## Usage
 
@@ -53,55 +71,56 @@ npm run build:mac
 npm start
 ```
 
-- When you close the main window, the application remains running in the system tray.
-- Right-click the tray icon to open Settings, toggle shortcuts / system-volume sync, switch appearance, or choose **Quit** to exit.
+- Closing the main window keeps DeskKit running in the system tray.
+- Right-click the tray icon to show the window, open Settings, toggle global shortcuts or system-volume sync, change appearance, or choose **Quit** to exit.
 
 ### Main Screen Navigation
 
-At the top of the main window, use the segmented category bar to filter controls or browse everything:
+Use the segmented category bar at the top of the main window (or `Left`/`Right` arrow keys):
 
-- **All**: Comprehensive overview displaying all cards (Volume, Brightness, Contrast, Inputs & Standby).
-- **Audio**: Dedicated view for Speaker Volume, Mute toggle, steppers, presets, and live refresh.
-- **Picture**: Visual controls for Brightness and Contrast levels side-by-side.
-- **Inputs**: Monitor source switcher with custom port labels and Sleep Display trigger.
-
-Use the mouse or `Left`/`Right` arrow keys to quickly slide between category views.
+- **All**: Full overview showing Volume, Brightness, Contrast, and Inputs & Standby.
+- **Audio**: Speaker Volume, Mute toggle (when supported), steppers, and presets.
+- **Picture**: Brightness and Contrast sliders, steppers, and presets.
+- **Inputs**: Custom-labeled input port switcher and Sleep Display trigger (when supported).
 
 ### Settings Tabs
 
-Open Settings with the gear button in the title bar (or **Settings…** in the tray menu). The settings are organized across four focused tabs:
+Open Settings from the gear icon in the title bar or **Settings…** in the tray menu:
 
 1. **General**:
-   - **Appearance**: Follow System theme, or force Light / Dark mode.
-   - **Default Main View**: Choose whether Monitron opens to `All`, `Audio`, `Picture`, or `Inputs` by default.
-   - **Startup**: Toggle *Launch at login* and *Start in tray*.
+   - **Appearance**: `System`, `Light`, or `Dark` (also toggleable from the titlebar).
+   - **Default main view**: `All`, `Audio`, `Picture`, or `Inputs`.
+   - **Startup**: *Launch at login* and *Start in tray*.
 
 2. **Levels & Ports**:
-   - **Step Sizes (%)**: Compact 2- and 3-column side-by-side grids for Fine, Large, and Shortcut step sizes across Volume, Brightness, and Contrast.
-   - **Monitor Ports**: Toggle which input ports (DisplayPort 1, DisplayPort 2, HDMI 1, USB-C) appear as chips in the main view, and assign custom alias names (up to 24 characters).
+   - **Step sizes (%)**: Whole percentages from `1` to `100` for Fine, Large, and Shortcut steps:
+     - Speaker volume defaults: Fine `1%`, Large `5%`, Shortcut `2%`.
+     - Brightness defaults: Fine `1%`, Large `10%`, Shortcut `5%`.
+     - Contrast defaults: Fine `1%`, Large `10%`.
+   - **Monitor ports**: Show/hide ports and edit custom labels (up to 24 characters) for Port `15` (*DisplayPort 1*), `16` (*DisplayPort 2*), `17` (*HDMI 1*), and `18` (*USB-C*).
 
 3. **Shortcuts**:
-   - **Shortcuts Master**: Enable/disable global hotkeys and OS volume synchronization. When synchronization starts, the lower of the two volumes is used, so it never gets louder.
-   - **Key Bindings**: Customizable Electron accelerators for Volume Up, Volume Down, Brightness Up, and Brightness Down. Adding `Shift` automatically triggers the configured fine step size.
+   - **Global hotkeys**: Toggle *Enable global shortcuts* (off by default) and *Sync with system volume* (on by default).
+   - **Key bindings**: Customize Electron accelerators for Volume Up (`CommandOrControl+Alt+Up`), Volume Down (`CommandOrControl+Alt+Down`), Brightness Up (`CommandOrControl+Alt+Right`), and Brightness Down (`CommandOrControl+Alt+Left`). Adding `Shift` automatically binds the fine-step version unless already claimed by another shortcut.
 
 4. **About**:
-   - Displays application version, target monitor, hardware protocol, backend, and runtime environment.
-   - Quick-action buttons to open the local config directory and copy diagnostic system info to clipboard.
+   - Shows DeskKit version, target display, DDC/CI VCP protocol codes, active platform backend, supported hardware features, runtime (`Electron` / `Node`), and repository URL.
+   - Quick actions to open the local config folder and copy full diagnostic details to the clipboard.
 
 ### Diagnostics & Hardware Probing
 
-To test and verify whether your monitor responds to DDC/CI commands without modifying settings:
+Test whether your monitor responds to DDC/CI without changing settings:
 
 ```bash
 npm run probe
 ```
 
 > [!NOTE]
-> Ensure DDC/CI is enabled in your monitor's OSD (On-Screen Display) settings and that any intervening KVM switch or dock passes DDC/CI signals through.
+> Make sure DDC/CI is enabled in your monitor's OSD settings and that any KVM switch or dock passes DDC/CI signals through.
 
 ## Running Tests
 
-Execute the automated test suite using the Node.js built-in test runner:
+Run the automated test suite with Node's built-in test runner:
 
 ```bash
 npm test
@@ -109,26 +128,26 @@ npm test
 
 ## Building for Distribution
 
-Packaged binaries and installers are built using `electron-builder`:
+Packaged binaries and installers are built with `electron-builder`:
 
 ### Windows
 ```bash
-# Builds a Windows installation setup wizard / installer (Monitron Setup.exe)
+# Builds a Windows installer (DeskKit Setup.exe)
 npm run dist:win:installer
 
-# Builds a portable 64-bit Windows executable (Monitron.exe)
+# Builds a portable 64-bit Windows executable (DeskKit.exe)
 npm run dist:win
 
-# Builds both installer and portable executable packages
+# Builds both installer and portable packages
 npm run dist:win:all
 
-# Alternatively, generate an unpacked directory build
+# Unpacked directory build only
 npx electron-builder --win --dir --x64
 ```
 
 ### macOS (Apple Silicon)
 ```bash
-# Compiles m1ddc and packages a macOS arm64 DMG (Monitron.dmg)
+# Compiles m1ddc + mac-media-keys and packages an arm64 DMG (DeskKit.dmg)
 npm run dist:mac
 ```
 
@@ -137,28 +156,37 @@ npm run dist:mac
 ## Project Structure
 
 ```
-├── docs/                 # Application architecture and research documentation
-├── scripts/              # Platform helper scripts
-│   ├── probe-volume.ps1  # Read-only DDC/CI probe script
-│   └── windows-volume.ps1# Windows DDC/CI volume/mute control script
-├── src/                  # Main Electron application source
-│   ├── backend.js        # Same monitor behaviour on every platform
-│   ├── level-control.js  # Shared volume, brightness and contrast card
-│   ├── macos.js          # macOS m1ddc bridge & display matching
-│   ├── main.js           # Electron main process & tray lifecycle
-│   ├── monitor-controller.js # Command queue, volume policy and system volume sync
-│   ├── operations.js     # Volume normalization and command validation
-│   ├── preload.js        # IPC context bridge
-│   ├── renderer.js       # UI rendering and event handlers
-│   ├── shortcut-bindings.js # What the configured shortcuts mean, shared with the window
-│   ├── shortcuts.js      # Global shortcut registration
-│   ├── settings.js       # Settings persistence and validation
-│   ├── style.css         # UI stylesheet
-│   ├── volume.js         # Volume calculations and clamping
-│   └── windows.js        # Windows DDC/CI helper bridge
-├── tests/                # Unit test suite
+├── docs/                       # Application plan, research notes, and UI redesign proposals
+│   ├── application-plan.md
+│   ├── monitor-control-research.md
+│   └── redesign-proposals/     # Interactive design variants explorer & mockups
+├── scripts/                    # Platform helpers and tooling
+│   ├── build_explorer.py       # Generates docs/redesign-proposals/index.html
+│   ├── mac-media-keys.swift    # macOS keyboard volume key listener (CGEvent tap)
+│   ├── probe-volume.ps1        # Read-only Windows DDC/CI probe script
+│   ├── windows-audio-listener.ps1 # Windows system volume/mute sync listener
+│   └── windows-volume.ps1      # Windows DDC/CI monitor control script (dxva2.dll)
+├── src/                        # Electron application source
+│   ├── backend.js              # Unified platform backend interface & capability checks
+│   ├── errors.js               # Error message sanitization for UI notices
+│   ├── index.html              # Application markup & tabbed settings UI
+│   ├── level-control.js        # Shared volume, brightness, and contrast card controller
+│   ├── macos.js                # macOS m1ddc bridge & display matching
+│   ├── main.js                 # Electron main process, tray, IPC & legacy settings migration
+│   ├── monitor-controller.js   # Command serialization, burst handling & volume sync policy
+│   ├── operations.js           # Feature/operation definitions and request validation
+│   ├── preload.js              # IPC context bridge
+│   ├── renderer.js             # UI wiring, settings persistence, footer hints & About view
+│   ├── settings.js             # Settings defaults, normalization, validation & migration
+│   ├── shortcut-bindings.js    # Accelerator parsing, +Shift expansion & display formatting
+│   ├── shortcuts.js            # Global shortcut registration & conflict reporting
+│   ├── style.css               # Tactile instrument light/dark theme stylesheet
+│   ├── sync.js                 # OS audio sync & macOS media key integration
+│   ├── volume.js               # Level/volume calculations and clamping
+│   └── windows.js              # Windows PowerShell DDC/CI helper bridge
+├── tests/                      # Automated unit & integration tests (node:test)
 └── vendor/
-    └── m1ddc/            # m1ddc DDC/CI utility source for Apple Silicon
+    └── m1ddc/                  # m1ddc DDC/CI utility source for Apple Silicon
 ```
 
 ## License & Attribution

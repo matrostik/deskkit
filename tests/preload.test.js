@@ -8,7 +8,7 @@ const { loadBridge } = require('./helpers/bridge');
 
 // Start the real main process against a fake Electron and return the IPC channels it handles.
 async function mainChannels(t) {
-  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'monitron-bridge-'));
+  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'deskkit-bridge-'));
   t.after(() => fs.rmSync(userData, { recursive: true, force: true }));
   const channels = new Set();
   class BrowserWindow {

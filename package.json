@@ -1,8 +1,12 @@
 {
-  "name": "monitron",
+  "name": "deskkit",
   "version": "0.1.8",
   "private": true,
-  "description": "Hardware monitor control for LG and DDC/CI displays",
+  "description": "Desktop utility toolkit featuring hardware DDC/CI monitor control",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/matrostik/deskkit.git"
+  },
   "main": "src/main.js",
   "scripts": {
     "test": "node --test tests/*.test.js",
@@ -15,8 +19,8 @@
     "dist:mac": "npm run build:mac && electron-builder --mac dmg --arm64"
   },
   "build": {
-    "appId": "local.monitron.app",
-    "productName": "Monitron",
+    "appId": "local.deskkit.app",
+    "productName": "DeskKit",
     "asar": false,
     "files": [
       "src/**/*",

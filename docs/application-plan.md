@@ -1,11 +1,11 @@
-# Monitron — Windows and macOS application plan
+# DeskKit — Windows and macOS application plan
 
 Status: implementation in progress. Decisions and validation updated 2026-11-04.
 
 ## Decisions and current status
 
 - **Goal:** control the built-in speakers of one LG 49WQ95C-W from Windows and macOS, with convenient switching between the computers if it can be verified.
-- **Application:** Monitron uses a shared Electron interface and platform-specific monitor-control helpers. The first macOS target is Apple Silicon: the current M1 and a future M4 or M5 replacement. Intel Mac support is deferred.
+- **Application:** DeskKit uses a shared Electron interface and platform-specific monitor-control helpers. The first macOS target is Apple Silicon: the current M1 and a future M4 or M5 replacement. Intel Mac support is deferred.
 - **Current wiring:** an external KCEVE DP+HD dual-monitor KVM serves the single LG monitor. Its remote button is important to the user; keep it until a replacement workflow is proven. The exact KCEVE model and host-to-port mapping remain unconfirmed.
 - **Alternative under investigation:** connect Windows and Mac directly to the LG, use its built-in USB KVM, and switch computers through the app, a shortcut, or a compatible desk button. Replace the external KVM only after video, keyboard, mouse, and audio work reliably in both directions. The existing remote button is not assumed reusable.
 - **Connection preference:** test the existing KCEVE first. For a direct comparison, use Windows DisplayPort and Mac USB-C when the hardware supports them. Exact compatibility and refresh rates require testing; no cable purchase is assumed.
@@ -120,7 +120,7 @@ User-triggered switching is conditional on validation. The intended release does
 One click on the tray/menu-bar icon opens a compact panel:
 
 ```text
-Monitron
+DeskKit
 Display: LG ULTRAWIDE                [Change]
 Connected · Monitor speaker volume
 

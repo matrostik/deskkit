@@ -547,6 +547,13 @@ async function loadSettings() {
 // About section
 // ---------------------------------------------------------------------------
 
+function formatSupportedFeatures(caps) {
+  const features = ['Volume', 'Brightness', 'Contrast', 'Inputs'];
+  if (caps?.mute) features.push('Mute');
+  if (caps?.power) features.push('Power');
+  return features.join(', ');
+}
+
 async function loadAbout() {
   try {
     if (!window.monitor.getAppInfo) return;
@@ -563,9 +570,21 @@ async function loadAbout() {
       backendEl.textContent = appInfo.backend;
     }
 
+    const featuresEl = $('#about-features');
+    if (featuresEl && appInfo.capabilities) {
+      featuresEl.textContent = formatSupportedFeatures(appInfo.capabilities);
+    }
+
     const runtimeEl = $('#about-runtime');
     if (runtimeEl && appInfo.electronVersion) {
-      runtimeEl.textContent = `Electron ${appInfo.electronVersion}`;
+      runtimeEl.textContent = appInfo.nodeVersion
+        ? `Electron ${appInfo.electronVersion} · Node ${appInfo.nodeVersion}`
+        : `Electron ${appInfo.electronVersion}`;
+    }
+
+    const repoEl = $('#about-repo');
+    if (repoEl && appInfo.repository) {
+      repoEl.textContent = appInfo.repository.replace(/^https?:\/\//, '');
     }
   } catch (error) {
     console.error('Could not load app info:', error);
@@ -590,13 +609,15 @@ openFolderBtn?.addEventListener('click', async () => {
 copyDiagnosticsBtn?.addEventListener('click', async () => {
   try {
     const text = [
-      `Monitron v${appInfo?.version || '0.1.8'}`,
+      `DeskKit v${appInfo?.version || '0.1.8'}`,
       `Platform: ${appInfo?.platform || window.monitor.platform} (${appInfo?.arch || ''})`,
       `Backend: ${appInfo?.backend || 'DDC/CI'}`,
+      `Features: ${formatSupportedFeatures(appInfo?.capabilities)}`,
       `Target: ${appInfo?.targetDisplay || 'LG UltraWide 49WQ95C'}`,
-      `Protocol: DDC/CI (VCP 0x62 / 0x8D / 0x10 / 0x12 / 0x60 / 0xD6)`,
+      `Protocol: DDC/CI (VCP 0x10 / 0x12 / 0x60 / 0x62 / 0x8D / 0xD6)`,
       `Electron: ${appInfo?.electronVersion || ''}`,
-      `Node: ${appInfo?.nodeVersion || ''}`
+      `Node: ${appInfo?.nodeVersion || ''}`,
+      `Repository: ${appInfo?.repository || 'https://github.com/matrostik/deskkit'}`
     ].join('\n');
 
     if (window.monitor.copyToClipboard) {

@@ -1,5 +1,5 @@
 'use strict';
-// Monitor features Monitron can control over DDC/CI.
+// Monitor features DeskKit can control over DDC/CI.
 const FEATURES = Object.freeze(['volume', 'brightness', 'contrast', 'input', 'power']);
 // Features measured from 0 to 100.
 const LEVEL_FEATURES = Object.freeze(['volume', 'brightness', 'contrast']);

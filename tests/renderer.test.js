@@ -61,7 +61,7 @@ async function loadRenderer({ brightnessError = null, contrastError = null, inpu
       settings = { ...settings, ...patch, shortcuts: { ...settings.shortcuts, ...patch.shortcuts } };
       return { settings };
     },
-    'app-info': () => ({ name: 'Monitron', version: '0.0.0', platform: 'win32' })
+    'app-info': () => ({ name: 'DeskKit', version: '0.0.0', platform: 'win32' })
   });
   const document = {
     querySelector: get,

@@ -5,7 +5,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>Monitron</title>
+  <title>DeskKit</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -21,7 +21,7 @@
           </button>
           <span class="traffic-light zoom" aria-hidden="true"></span>
         </div>
-        <div class="window-title" id="window-title">Monitron</div>
+        <div class="window-title" id="window-title">DeskKit</div>
       </div>
 
       <div class="titlebar-right">
@@ -253,7 +253,7 @@
                 <label class="toggle-row" id="row-launchAtLogin">
                   <span class="toggle-text">
                     <span class="toggle-title">Launch at login</span>
-                    <span class="toggle-desc">Start Monitron when you sign in</span>
+                    <span class="toggle-desc">Start DeskKit when you sign in</span>
                   </span>
                   <input type="checkbox" class="switch" role="switch" data-setting="launchAtLogin">
                 </label>
@@ -429,13 +429,13 @@
           <div class="settings-pane" id="pane-about" role="tabpanel" hidden>
             <div class="settings-group">
               <div class="about-hero">
-                <img class="about-icon" src="icon.png" alt="Monitron icon" width="36" height="36">
+                <img class="about-icon" src="icon.png" alt="DeskKit icon" width="36" height="36">
                 <div class="about-hero-text">
                   <div class="about-title-row">
-                    <span class="about-name">Monitron</span>
+                    <span class="about-name">DeskKit</span>
                     <span class="about-version" id="about-version">v0.1.8</span>
                   </div>
-                  <div class="about-tagline">Hardware DDC/CI control for LG and external displays</div>
+                  <div class="about-tagline">Desktop utility toolkit — hardware DDC/CI monitor control</div>
                 </div>
               </div>
 
@@ -446,15 +446,23 @@
                 </div>
                 <div class="about-meta-row">
                   <span class="about-meta-label">Protocol</span>
-                  <span class="about-meta-val">DDC/CI VCP 0x62 / 0x8D / 0x10 / 0x12 / 0x60 / 0xD6</span>
+                  <span class="about-meta-val">DDC/CI VCP 0x10 / 0x12 / 0x60 / 0x62 / 0x8D / 0xD6</span>
                 </div>
                 <div class="about-meta-row">
                   <span class="about-meta-label">Backend</span>
-                  <span class="about-meta-val" id="about-backend">Windows (dxva2)</span>
+                  <span class="about-meta-val" id="about-backend">Windows DDC/CI (dxva2)</span>
+                </div>
+                <div class="about-meta-row">
+                  <span class="about-meta-label">Features</span>
+                  <span class="about-meta-val" id="about-features">Volume, Brightness, Contrast, Inputs, Mute, Power</span>
                 </div>
                 <div class="about-meta-row">
                   <span class="about-meta-label">Runtime</span>
                   <span class="about-meta-val" id="about-runtime">Electron</span>
+                </div>
+                <div class="about-meta-row">
+                  <span class="about-meta-label">Repository</span>
+                  <span class="about-meta-val" id="about-repo">github.com/matrostik/deskkit</span>
                 </div>
               </div>
 
