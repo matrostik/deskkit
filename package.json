@@ -1,6 +1,6 @@
 {
   "name": "deskkit",
-  "version": "0.1.9",
+  "version": "0.3.0",
   "private": true,
   "description": "Desktop utility toolkit featuring hardware DDC/CI monitor control",
   "repository": {
