@@ -22,9 +22,11 @@ const inputNotice = $('#input-notice');
 const standbyBtn = $('#standby-btn');
 
 const mainView = $('#main-view');
-const settingsView = $('#settings-view');
-const settingsToggle = $('#settings-toggle');
-const settingsBack = $('#settings-back');
+const monitorSettingsOpen = $('#monitor-settings-open');
+const monitorSettingsBack = $('#monitor-settings-back');
+const railButtons = $$('.rail-btn');
+const railGaming = $('#rail-gaming');
+const railSettings = $('#rail-settings');
 const settingsNotice = $('#settings-notice');
 const themeRadios = $$('input[name="theme"]');
 const defaultTabRadios = $$('input[name="defaultMainTab"]');
@@ -35,8 +37,6 @@ const settingSwitches = $$('.switch[data-setting]');
 const stepInputs = $$('.step-input[data-setting]');
 
 const mainTabs = $$('.main-tab');
-const settingsTabs = $$('.settings-tab');
-const settingsPanes = $$('.settings-pane');
 const portEnableCbs = $$('.port-enable-cb[data-port-id]');
 const portNameInputs = $$('.port-name-input[data-port-id]');
 const shortcutKeyInputs = $$('.shortcut-key-input[data-shortcut-key]');
@@ -339,8 +339,11 @@ function renderFooter() {
   } else {
     const link = document.createElement('button');
     link.className = 'link-btn';
-    link.textContent = 'Enable in Settings';
-    link.addEventListener('click', openSettings);
+    link.textContent = 'Enable in Monitor settings';
+    link.addEventListener('click', () => {
+      selectMonitorSettingsTab('shortcuts');
+      openMonitorSettings();
+    });
     shortcutFooter.append('Global shortcuts are off · ', link);
   }
 }
@@ -383,7 +386,7 @@ function winKeyLockText() {
 function renderWinKeyLock() {
   const supported = !!capabilities.winKeyLock;
   winKeyLockToggle.hidden = !supported;
-  $('#settings-tab-gaming').hidden = !supported;
+  railGaming.hidden = !supported;
   if (!supported || !settings) return;
 
   const text = winKeyLockText();
@@ -417,22 +420,28 @@ window.monitor.onWinKeyLockChanged(next => {
 // Settings
 // ---------------------------------------------------------------------------
 
-function switchTab(tabName) {
-  settingsTabs.forEach(tab => {
-    const isActive = tab.dataset.tab === tabName;
-    tab.classList.toggle('active', isActive);
-    tab.setAttribute('aria-selected', String(isActive));
-  });
-  settingsPanes.forEach(pane => {
-    const isActive = pane.id === `pane-${tabName}` || pane.id === tabName;
-    pane.hidden = !isActive;
-    pane.classList.toggle('active', isActive);
-  });
+// Monitor settings and app settings each have their own tabs. Returns a function that selects one by name.
+function setupSettingsTabs(viewSelector) {
+  const tabs = $$(`${viewSelector} .settings-tab`);
+  const panes = $$(`${viewSelector} .settings-pane`);
+  const select = tabName => {
+    tabs.forEach(tab => {
+      const isActive = tab.dataset.tab === tabName;
+      tab.classList.toggle('active', isActive);
+      tab.setAttribute('aria-selected', String(isActive));
+    });
+    panes.forEach(pane => {
+      const isActive = pane.id === `pane-${tabName}`;
+      pane.hidden = !isActive;
+      pane.classList.toggle('active', isActive);
+    });
+  };
+  tabs.forEach(tab => tab.addEventListener('click', () => select(tab.dataset.tab)));
+  return select;
 }
 
-settingsTabs.forEach(tab => {
-  tab.addEventListener('click', () => switchTab(tab.dataset.tab));
-});
+const selectMonitorSettingsTab = setupSettingsTabs('#monitor-settings-view');
+setupSettingsTabs('#settings-view');
 
 function renderSettings() {
   if (!settings) return;
@@ -561,25 +570,51 @@ window.monitor.onSettingsChanged(next => {
   renderSettings();
 });
 
-function openSettings() {
-  mainView.hidden = true;
-  settingsView.hidden = false;
-  settingsToggle.setAttribute('aria-expanded', 'true');
-  (settingsView.querySelector('input:checked') || settingsBack).focus({ preventScroll: true });
-}
+// ---------------------------------------------------------------------------
+// Sections (side rail) and the views inside them
+// ---------------------------------------------------------------------------
 
-function closeSettings() {
-  settingsView.hidden = true;
-  mainView.hidden = false;
-  settingsToggle.setAttribute('aria-expanded', 'false');
+// Monitor settings belong to the Monitor section, so its rail button stays selected there.
+const VIEWS = {
+  monitor: { element: mainView, section: 'monitor' },
+  monitorSettings: { element: $('#monitor-settings-view'), section: 'monitor' },
+  gaming: { element: $('#gaming-view'), section: 'gaming' },
+  settings: { element: $('#settings-view'), section: 'settings' }
+};
+let currentView = 'monitor';
+
+function showView(name) {
+  currentView = name;
+  Object.entries(VIEWS).forEach(([key, { element }]) => { element.hidden = key !== name; });
+  railButtons.forEach(button => {
+    const isCurrent = button.dataset.section === VIEWS[name].section;
+    button.setAttribute('aria-current', isCurrent ? 'page' : 'false');
+  });
   showNotice(settingsNotice, '');
 }
 
-settingsToggle.addEventListener('click', () => (settingsView.hidden ? openSettings() : closeSettings()));
-settingsBack.addEventListener('click', closeSettings);
-window.monitor.onOpenSettings(openSettings);
+function openMonitorSettings() {
+  showView('monitorSettings');
+  monitorSettingsBack.focus({ preventScroll: true });
+}
+
+function closeMonitorSettings() {
+  showView('monitor');
+  monitorSettingsOpen.focus({ preventScroll: true });
+}
+
+// Each section's name is also the name of its first view.
+railButtons.forEach(button => button.addEventListener('click', () => showView(button.dataset.section)));
+monitorSettingsOpen.addEventListener('click', openMonitorSettings);
+monitorSettingsBack.addEventListener('click', closeMonitorSettings);
+window.monitor.onOpenSettings(() => {
+  showView('settings');
+  railSettings.focus({ preventScroll: true });
+});
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && !settingsView.hidden) closeSettings();
+  if (e.key !== 'Escape') return;
+  if (currentView === 'monitorSettings') closeMonitorSettings();
+  else if (currentView === 'settings') showView('monitor');
 });
 
 async function loadSettings() {
@@ -625,7 +660,7 @@ async function loadAbout() {
       versionEl.textContent = `v${appInfo.version}`;
     }
 
-    const backendEl = $('#about-backend');
+    const backendEl = $('#monitor-backend');
     if (backendEl && appInfo.backend) {
       backendEl.textContent = appInfo.backend;
     }

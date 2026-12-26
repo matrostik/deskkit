@@ -76,43 +76,60 @@ npm start
 - Closing the main window keeps DeskKit running in the system tray.
 - Right-click the tray icon to show the window, open Settings, toggle global shortcuts or system-volume sync, change appearance, or choose **Quit** to exit.
 
-### Main Screen Navigation
+### Window Layout
 
-Use the segmented category bar at the top of the main window (or `Left`/`Right` arrow keys):
+The side rail on the left switches between three sections:
+
+- **Monitor**: The monitor's name, connection status, and controls. The refresh and gear buttons beside the name re-read the monitor and open **Monitor settings**.
+- **Gaming** (Windows): The Windows key lock.
+- **Settings**: Settings for DeskKit itself. **Settings…** in the tray menu opens this too.
+
+### Monitor
+
+Use the segmented category bar at the top of the Monitor section (or `Left`/`Right` arrow keys):
 
 - **All**: Full overview showing Volume, Brightness, Contrast, and Inputs & Standby.
 - **Audio**: Speaker Volume, Mute toggle (when supported), steppers, and presets.
 - **Picture**: Brightness and Contrast sliders, steppers, and presets.
 - **Inputs**: Custom-labeled input port switcher and Sleep Display trigger (when supported).
 
-### Settings Tabs
+### Monitor Settings
 
-Open Settings from the gear icon in the title bar or **Settings…** in the tray menu:
+Open from the gear button beside the monitor's name:
 
 1. **General**:
-   - **Appearance**: `System`, `Light`, or `Dark` (also toggleable from the titlebar).
-   - **Default main view**: `All`, `Audio`, `Picture`, or `Inputs`.
-   - **Startup**: *Launch at login* and *Start in tray*.
+   - **Default monitor tab**: `All`, `Audio`, `Picture`, or `Inputs`.
+   - **Sync with system volume**: Follow the computer's volume and media keys (on by default).
+   - **Connection**: Target display, DDC/CI VCP protocol codes, and active platform backend.
 
-2. **Levels & Ports**:
+2. **Steps**:
    - **Step sizes (%)**: Whole percentages from `1` to `100` for Fine, Large, and Shortcut steps:
      - Speaker volume defaults: Fine `1%`, Large `5%`, Shortcut `2%`.
      - Brightness defaults: Fine `1%`, Large `10%`, Shortcut `5%`.
      - Contrast defaults: Fine `1%`, Large `10%`.
+
+3. **Ports**:
    - **Monitor ports**: Show/hide ports and edit custom labels (up to 24 characters) for Port `15` (*DisplayPort 1*), `16` (*DisplayPort 2*), `17` (*HDMI 1*), and `18` (*USB-C*).
 
-3. **Shortcuts**:
-   - **Global hotkeys**: Toggle *Enable global shortcuts* (off by default) and *Sync with system volume* (on by default).
+4. **Shortcuts**:
+   - **Global hotkeys**: Toggle *Enable global shortcuts* (off by default).
    - **Key bindings**: Customize Electron accelerators for Volume Up (`CommandOrControl+Alt+Up`), Volume Down (`CommandOrControl+Alt+Down`), Brightness Up (`CommandOrControl+Alt+Right`), and Brightness Down (`CommandOrControl+Alt+Left`). Adding `Shift` automatically binds the fine-step version unless already claimed by another shortcut.
 
-4. **Gaming** (Windows):
-   - **Block the Windows key**: Turns the lock on or off (off by default) and shows whether a key is blocked right now.
-   - **Keys to block**: `Left` (default), `Right`, or `Both`.
-   - **When to block**: `Full-screen apps` (default) or `Always`. Full-screen video also counts as a full-screen app. For windowed games, use `Always`.
-   - The lock may not work while an app running as administrator is in front, unless DeskKit also runs as administrator. Some anti-cheat systems may object to keyboard hooks, so check your game's rules.
+### Gaming (Windows)
 
-5. **About**:
-   - Shows DeskKit version, target display, DDC/CI VCP protocol codes, active platform backend, supported hardware features, runtime (`Electron` / `Node`), and repository URL.
+- **Block the Windows key**: Turns the lock on or off (off by default) and shows whether a key is blocked right now.
+- **Keys to block**: `Left` (default), `Right`, or `Both`.
+- **When to block**: `Full-screen apps` (default) or `Always`. Full-screen video also counts as a full-screen app. For windowed games, use `Always`.
+- The lock may not work while an app running as administrator is in front, unless DeskKit also runs as administrator. Some anti-cheat systems may object to keyboard hooks, so check your game's rules.
+
+### App Settings
+
+1. **General**:
+   - **Appearance**: `System`, `Light`, or `Dark` (also toggleable from the titlebar).
+   - **Startup**: *Launch at login* and *Start in tray*.
+
+2. **About**:
+   - Shows DeskKit version, supported hardware features, runtime (`Electron` / `Node`), and repository URL.
    - Quick actions to open the local config folder and copy full diagnostic details to the clipboard.
 
 ### Diagnostics & Hardware Probing

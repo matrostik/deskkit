@@ -23,8 +23,11 @@ async function loadRenderer({ brightnessError = null, contrastError = null, inpu
     el.value = val;
     return el;
   });
-  const tabs = ['general', 'levels', 'shortcuts', 'about'].map(tab => element({ tab }));
-  const panes = ['pane-general', 'pane-levels', 'pane-shortcuts', 'pane-about'].map(id => element({}, id));
+  const settingsTabs = names => ({ tabs: names.map(tab => element({ tab })), panes: names.map(name => element({}, `pane-${name}`)) });
+  const monitorSettings = settingsTabs(['monitor-general', 'steps', 'ports', 'shortcuts']);
+  const appSettings = settingsTabs(['general', 'about']);
+  const railButtons = ['monitor', 'gaming', 'settings'].map(section => element({ section }));
+  const documentListeners = {};
   const portEnableCbs = [15, 16, 17, 18].map(pId => element({ portId: String(pId) }));
   const portNameInputs = [15, 16, 17, 18].map(pId => element({ portId: String(pId) }));
   const shortcutKeyInputs = ['volumeUp', 'volumeDown', 'brightnessUp', 'brightnessDown'].map(sKey => element({ shortcutKey: sKey }));
@@ -73,13 +76,17 @@ async function loadRenderer({ brightnessError = null, contrastError = null, inpu
       '.step-input[data-setting]': inputs,
       '.main-tab': mainTabs,
       'input[name="defaultMainTab"]': defaultTabRadios,
-      '.settings-tab': tabs,
-      '.settings-pane': panes,
+      '#monitor-settings-view .settings-tab': monitorSettings.tabs,
+      '#monitor-settings-view .settings-pane': monitorSettings.panes,
+      '#settings-view .settings-tab': appSettings.tabs,
+      '#settings-view .settings-pane': appSettings.panes,
+      '.rail-btn': railButtons,
       '.port-enable-cb[data-port-id]': portEnableCbs,
       '.port-name-input[data-port-id]': portNameInputs,
       '.shortcut-key-input[data-shortcut-key]': shortcutKeyInputs
     })[selector] || [],
-    createElement: () => element(), documentElement: element(), body: element(), addEventListener() {}
+    createElement: () => element(), documentElement: element(), body: element(),
+    addEventListener(name, callback) { documentListeners[name] = callback; }
   };
   const mockWindow = { monitor: bridge.monitor };
   if (prefersDark !== null) {
@@ -99,7 +106,8 @@ async function loadRenderer({ brightnessError = null, contrastError = null, inpu
   await new Promise(resolve => setImmediate(resolve));
   return {
     get, buttons, brightnessButtons, contrastButtons, inputChips, inputs,
-    mainTabs, defaultTabRadios, tabs, panes, portEnableCbs, portNameInputs, shortcutKeyInputs,
+    mainTabs, defaultTabRadios, monitorSettings, appSettings, railButtons,
+    pressKey: key => documentListeners.keydown({ key }), portEnableCbs, portNameInputs, shortcutKeyInputs,
     writes, muteWrites, brightnessWrites, contrastWrites, inputWrites, powerWrites, settingPatches,
     push: bridge.push, changeSettings: (next, shortcutNotice = null) => bridge.push('settings-changed', { settings: next, shortcutNotice }), flushWheel: () => wheelCallback(), failSave: () => { failSave = true; }
   };
@@ -126,7 +134,63 @@ test('titlebar button toggles the Windows key lock and shows its live state', as
 test('Windows key lock controls are hidden where it is not supported', async () => {
   const ui = await loadRenderer();
   assert.equal(ui.get('#win-key-lock-toggle').hidden, true);
-  assert.equal(ui.get('#settings-tab-gaming').hidden, true);
+  assert.equal(ui.get('#rail-gaming').hidden, true);
+});
+
+// The views that are showing, and the rail section marked as current.
+const VIEW_IDS = ['main-view', 'monitor-settings-view', 'gaming-view', 'settings-view'];
+const visibleViews = ui => VIEW_IDS.filter(id => !ui.get(`#${id}`).hidden);
+const currentSections = ui => ui.railButtons.filter(button => button.attributes['aria-current'] === 'page').map(button => button.dataset.section);
+
+test('side rail shows one section at a time', async () => {
+  const ui = await loadRenderer({ capabilities: { winKeyLock: true } });
+  assert.equal(ui.get('#rail-gaming').hidden, false);
+  const [monitor, gaming, settings] = ui.railButtons;
+  for (const [button, view] of [[gaming, 'gaming-view'], [settings, 'settings-view'], [monitor, 'main-view']]) {
+    button.click();
+    assert.deepEqual(visibleViews(ui), [view]);
+    assert.deepEqual(currentSections(ui), [button.dataset.section]);
+  }
+});
+
+test('monitor settings open from the monitor and stay in its section', async () => {
+  const ui = await loadRenderer();
+  ui.get('#monitor-settings-open').click();
+  assert.deepEqual(visibleViews(ui), ['monitor-settings-view']);
+  assert.deepEqual(currentSections(ui), ['monitor']);
+  ui.get('#monitor-settings-back').click();
+  assert.deepEqual(visibleViews(ui), ['main-view']);
+});
+
+test('tray Settings opens app settings, and Escape returns to the monitor from either settings view', async () => {
+  const ui = await loadRenderer();
+  ui.push('open-settings');
+  assert.deepEqual(visibleViews(ui), ['settings-view']);
+  assert.deepEqual(currentSections(ui), ['settings']);
+  ui.pressKey('Escape');
+  assert.deepEqual(visibleViews(ui), ['main-view']);
+
+  ui.get('#monitor-settings-open').click();
+  ui.pressKey('Enter');
+  assert.deepEqual(visibleViews(ui), ['monitor-settings-view']);
+  ui.pressKey('Escape');
+  assert.deepEqual(visibleViews(ui), ['main-view']);
+});
+
+test('Escape does not leave the Gaming section', async () => {
+  const ui = await loadRenderer({ capabilities: { winKeyLock: true } });
+  ui.railButtons[1].click();
+  ui.pressKey('Escape');
+  assert.deepEqual(visibleViews(ui), ['gaming-view']);
+});
+
+test('footer link opens the monitor shortcut settings while shortcuts are off', async () => {
+  const ui = await loadRenderer({ initialSettings: { shortcutsEnabled: false } });
+  const link = ui.get('#shortcut-footer').children.at(-1);
+  assert.equal(link.textContent, 'Enable in Monitor settings');
+  link.click();
+  assert.deepEqual(visibleViews(ui), ['monitor-settings-view']);
+  assert.deepEqual(ui.monitorSettings.panes.filter(pane => !pane.hidden).map(pane => pane.id), ['pane-shortcuts']);
 });
 
 test('renderer applies configured fine and large steps to buttons, arrows and wheel', async () => {
@@ -299,23 +363,20 @@ test('defaultMainTab setting loads configured startup tab', async () => {
   assert.equal(ui.mainTabs[2].classList.contains('active'), true);
 });
 
-test('settings tabs switch active pane and tab button states', async () => {
+test('monitor and app settings tabs switch independently', async () => {
   const ui = await loadRenderer();
-  assert.equal(ui.tabs.length, 4);
-  assert.equal(ui.panes.length, 4);
+  const active = ({ tabs, panes }) => [
+    tabs.filter(tab => tab.classList.contains('active')).map(tab => tab.dataset.tab),
+    panes.filter(pane => !pane.hidden).map(pane => pane.id)
+  ];
+  ui.monitorSettings.tabs[1].click();
+  ui.appSettings.tabs[1].click();
+  assert.deepEqual(active(ui.monitorSettings), [['steps'], ['pane-steps']]);
+  assert.deepEqual(active(ui.appSettings), [['about'], ['pane-about']]);
 
-  // Click on levels tab
-  await ui.tabs[1].listeners.click();
-  assert.equal(ui.tabs[1].classList.contains('active'), true);
-  assert.equal(ui.tabs[0].classList.contains('active'), false);
-  assert.equal(ui.panes[1].hidden, false);
-  assert.equal(ui.panes[0].hidden, true);
-
-  // Click on shortcuts tab
-  await ui.tabs[2].listeners.click();
-  assert.equal(ui.tabs[2].classList.contains('active'), true);
-  assert.equal(ui.panes[2].hidden, false);
-  assert.equal(ui.panes[1].hidden, true);
+  ui.monitorSettings.tabs[3].click();
+  assert.deepEqual(active(ui.monitorSettings), [['shortcuts'], ['pane-shortcuts']]);
+  assert.deepEqual(active(ui.appSettings), [['about'], ['pane-about']]);
 });
 
 test('port configuration updates chip visibility, custom names and persists settings', async () => {

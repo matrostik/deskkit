@@ -404,7 +404,7 @@ function registerWindowHandlers() {
 
 function createMainWindow() {
   window = new BrowserWindow({
-    width: 400,
+    width: 460, // 400 for the views plus the 60px side rail in style.css
     height: 720,
     show: false,
     resizable: false,
