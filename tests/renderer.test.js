@@ -57,7 +57,8 @@ async function loadRenderer({ brightnessError = null, contrastError = null, inpu
     'settings-set': patch => {
       if (failSave) throw new Error('Could not save settings');
       settingPatches.push(patch);
-      settings = { ...settings, ...patch };
+      // The settings store merges shortcuts and ports one entry at a time.
+      settings = { ...settings, ...patch, shortcuts: { ...settings.shortcuts, ...patch.shortcuts } };
       return { settings };
     },
     'app-info': () => ({ name: 'Monitron', version: '0.0.0', platform: 'win32' })
@@ -100,7 +101,7 @@ async function loadRenderer({ brightnessError = null, contrastError = null, inpu
     get, buttons, brightnessButtons, contrastButtons, inputChips, inputs,
     mainTabs, defaultTabRadios, tabs, panes, portEnableCbs, portNameInputs, shortcutKeyInputs,
     writes, muteWrites, brightnessWrites, contrastWrites, inputWrites, powerWrites, settingPatches,
-    push: bridge.push, changeSettings: next => bridge.push('settings-changed', next), flushWheel: () => wheelCallback(), failSave: () => { failSave = true; }
+    push: bridge.push, changeSettings: (next, shortcutNotice = null) => bridge.push('settings-changed', { settings: next, shortcutNotice }), flushWheel: () => wheelCallback(), failSave: () => { failSave = true; }
   };
 }
 
@@ -397,4 +398,23 @@ test('features the system does not support are disabled and say why', async () =
     assert.match(ui.get(id).title, /Not available on/);
   }
   assert.equal(ui.inputChips[0].disabled, false);
+});
+
+const footerText = ui => ui.get('#shortcut-footer').children.map(child => child.textContent ?? child).join('');
+
+test('shortcut hints follow the configured keys', async () => {
+  const ui = await loadRenderer();
+  assert.equal(footerText(ui), 'CtrlAlt↑↓ volume ±7%  ·  ←→ brightness ±5%');
+  const custom = { volumeUp: 'Alt+PageUp', volumeDown: 'Alt+PageDown', brightnessUp: 'Alt+Shift+PageUp', brightnessDown: 'Ctrl+B' };
+  ui.changeSettings({ ...DEFAULTS, shortcutsEnabled: true, shortcuts: custom });
+  assert.equal(footerText(ui), 'AltPageUp/PageDown volume ±2%  ·  AltShiftPageUp / CtrlB brightness ±5%');
+  assert.equal(ui.get('#shortcut-desc').textContent, 'Alt+PageUp/PageDown volume ±2%, Alt+Shift+PageUp and Ctrl+B brightness ±5%');
+});
+
+test('settings name shortcuts that are not working', async () => {
+  const ui = await loadRenderer();
+  assert.equal(ui.get('#shortcut-notice').hidden, true);
+  ui.changeSettings(DEFAULTS, 'Not working: Ctrl+Alt+↑');
+  assert.equal(ui.get('#shortcut-notice').hidden, false);
+  assert.match(ui.get('#shortcut-notice').textContent, /Ctrl\+Alt\+↑/);
 });

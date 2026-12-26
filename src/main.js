@@ -6,7 +6,8 @@ const { FEATURES } = require('./operations');
 const { createMonitorBackend } = require('./backend');
 const { createMonitorController } = require('./monitor-controller');
 const { createOsAudioSync } = require('./sync');
-const { createSettingsStore, DEFAULT_SHORTCUTS } = require('./settings');
+const { createShortcuts } = require('./shortcuts');
+const { createSettingsStore, validatePatch } = require('./settings');
 
 const APP_NAME = 'Monitron';
 if (process.platform === 'win32') {
@@ -21,7 +22,6 @@ let window;
 let quitting = false;
 let osSync;
 let settingsStore;
-let registeredKeys = [];
 
 const backend = createMonitorBackend();
 const monitor = createMonitorController({
@@ -84,47 +84,6 @@ function applyLoginItem(enabled) {
 // Global shortcuts
 // ---------------------------------------------------------------------------
 
-function getActiveShortcuts() {
-  const custom = settingsStore ? settingsStore.get().shortcuts : DEFAULT_SHORTCUTS;
-  const list = [
-    [custom.volumeUp || DEFAULT_SHORTCUTS.volumeUp, 'volume', 1, 'shortcutVolumeStep'],
-    [custom.volumeDown || DEFAULT_SHORTCUTS.volumeDown, 'volume', -1, 'shortcutVolumeStep'],
-    [custom.brightnessUp || DEFAULT_SHORTCUTS.brightnessUp, 'brightness', 1, 'shortcutBrightnessStep'],
-    [custom.brightnessDown || DEFAULT_SHORTCUTS.brightnessDown, 'brightness', -1, 'shortcutBrightnessStep']
-  ];
-  const fineList = [];
-  for (const [key, feature, dir] of list) {
-    const stepSetting = feature === 'brightness' ? 'brightnessStep' : 'volumeStep';
-    const parts = key.split('+');
-    if (!parts.map(p => p.toLowerCase()).includes('shift') && parts.length > 1) {
-      const fineKey = [...parts.slice(0, -1), 'Shift', parts[parts.length - 1]].join('+');
-      fineList.push([fineKey, feature, dir, stepSetting]);
-    }
-  }
-  return [...list, ...fineList];
-}
-
-function unregisterShortcuts() {
-  for (const key of registeredKeys) {
-    try {
-      globalShortcut.unregister(key);
-    } catch {
-      // ignore
-    }
-  }
-  registeredKeys = [];
-}
-
-// Electron returns false for a key that is taken, but throws for an accelerator it cannot parse.
-function tryRegister(key, callback) {
-  try {
-    return globalShortcut.register(key, callback);
-  } catch (error) {
-    console.error(`Invalid global shortcut "${key}":`, error.message);
-    return false;
-  }
-}
-
 // Presses merged into one burst reject with the same error object, so show each error only once.
 const reportedErrors = new WeakSet();
 function reportShortcutError(error) {
@@ -133,32 +92,20 @@ function reportShortcutError(error) {
   dialog.showErrorBox(APP_NAME, error.message);
 }
 
-function registerShortcuts() {
-  unregisterShortcuts();
-  const shortcuts = getActiveShortcuts();
-  const newlyRegistered = [];
-  const ok = shortcuts.every(([key, feature, direction, setting]) => {
-    const registered = tryRegister(key, async () => {
-      try {
-        const step = direction * settingsStore.get()[setting];
-        await monitor.step(feature, step);
-      } catch (error) {
-        reportShortcutError(error);
-      }
-    });
-    if (registered) newlyRegistered.push(key);
-    return registered;
-  });
-  if (!ok) {
-    for (const key of newlyRegistered) {
-      try { globalShortcut.unregister(key); } catch {}
+const shortcuts = createShortcuts({
+  registrar: globalShortcut,
+  onPress: async ({ feature, direction, fine }) => {
+    const settings = settingsStore.get();
+    const size = feature === 'brightness'
+      ? (fine ? settings.brightnessStep : settings.shortcutBrightnessStep)
+      : (fine ? settings.volumeStep : settings.shortcutVolumeStep);
+    try {
+      await monitor.step(feature, direction * size);
+    } catch (error) {
+      reportShortcutError(error);
     }
-    registeredKeys = [];
-    return false;
   }
-  registeredKeys = newlyRegistered;
-  return true;
-}
+});
 
 // ---------------------------------------------------------------------------
 // OS audio sync: keeps the monitor volume aligned with the OS volume
@@ -215,20 +162,9 @@ function applySettings(previous, next) {
     }
   }
 
-  const shortcutsChanged = previous.shortcutsEnabled !== next.shortcutsEnabled ||
-    JSON.stringify(previous.shortcuts) !== JSON.stringify(next.shortcuts);
-
-  if (shortcutsChanged) {
-    if (!next.shortcutsEnabled) unregisterShortcuts();
-    else if (!registerShortcuts()) {
-      errors.push('Could not register the global shortcuts. A shortcut may be invalid, used twice, or in use by another app.');
-      // Go back to the shortcuts that worked; turn the feature off only if there are none.
-      if (previous.shortcutsEnabled) {
-        corrections.shortcuts = previous.shortcuts;
-        settingsStore.update({ shortcuts: previous.shortcuts });
-      }
-      if (!previous.shortcutsEnabled || !registerShortcuts()) corrections.shortcutsEnabled = false;
-    }
+  if (previous.shortcutsEnabled !== next.shortcutsEnabled) {
+    if (next.shortcutsEnabled) shortcuts.enable(next.shortcuts);
+    else shortcuts.disable();
   }
 
   if (previous.syncOsVolume !== next.syncOsVolume) {
@@ -240,13 +176,30 @@ function applySettings(previous, next) {
   return { settings, error: errors.join(' ') || null };
 }
 
+// Check and bind new shortcuts before saving, so a shortcut that cannot work is never stored.
 function updateSettings(patch) {
   const previous = settingsStore.get();
-  const next = settingsStore.update(patch);
-  const outcome = applySettings(previous, next);
+  const accepted = validatePatch(patch);
+  let refusal = null;
+  if (accepted.shortcuts) {
+    const wanted = { ...previous.shortcuts, ...accepted.shortcuts };
+    refusal = shortcuts.replace(previous.shortcuts, wanted);
+    if (refusal) delete accepted.shortcuts;
+  }
+
+  let next;
+  try {
+    next = settingsStore.update(accepted);
+  } catch (error) {
+    if (accepted.shortcuts && previous.shortcutsEnabled) shortcuts.enable(previous.shortcuts);
+    throw error;
+  }
+
+  const { settings, error } = applySettings(previous, next);
+  const state = { settings, shortcutNotice: shortcuts.notice() };
   buildTrayMenu();
-  sendToWindow('settings-changed', outcome.settings);
-  return outcome;
+  sendToWindow('settings-changed', state);
+  return { ...state, error: [refusal, error].filter(Boolean).join(' ') || null };
 }
 
 // Load persisted settings and apply them before the window is shown.
@@ -263,10 +216,8 @@ function initSettings() {
   applyTheme(settings.theme);
 
   if (!SMOKE_TEST) {
-    if (settings.shortcutsEnabled && !registerShortcuts()) {
-      settings = settingsStore.update({ shortcutsEnabled: false });
-      console.error('Global shortcuts could not be registered at startup; disabled.');
-    }
+    if (settings.shortcutsEnabled) shortcuts.enable(settings.shortcuts);
+    if (shortcuts.notice()) console.error(shortcuts.notice());
     if (settings.syncOsVolume) startOsSync();
   }
   return settings;
@@ -288,8 +239,9 @@ function buildTrayMenu() {
       type: 'checkbox',
       checked: settings.shortcutsEnabled,
       click: item => {
-        const { error } = updateSettings({ shortcutsEnabled: item.checked });
-        if (error) dialog.showErrorBox(APP_NAME, error);
+        const { error, shortcutNotice } = updateSettings({ shortcutsEnabled: item.checked });
+        const message = error || shortcutNotice;
+        if (message) dialog.showErrorBox(APP_NAME, message);
       }
     },
     {
@@ -358,6 +310,7 @@ function start() {
 
   ipcMain.handle('settings-get', () => ({
     settings: settingsStore.get(),
+    shortcutNotice: shortcuts.notice(),
     capabilities: { launchAtLogin: loginItemSupported(), ...backend.capabilities }
   }));
   ipcMain.handle('settings-set', (_event, patch) => updateSettings(patch));

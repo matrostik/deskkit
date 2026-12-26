@@ -418,6 +418,7 @@
                   <input type="text" class="shortcut-key-input" data-shortcut-key="brightnessDown" value="CommandOrControl+Alt+Left" spellcheck="false" placeholder="Accelerator">
                 </div>
               </div>
+              <div class="notice" id="shortcut-notice" role="alert" hidden></div>
               <div class="shortcut-hint-text">
                 Electron accelerator syntax (e.g. <code>CommandOrControl+Alt+Up</code>). Shift is added automatically for fine steps.
               </div>
@@ -481,6 +482,7 @@
     </div>
   </div>
 
+  <script src="shortcut-bindings.js"></script>
   <script src="level-control.js"></script>
   <script src="renderer.js"></script>
 </body>

@@ -150,6 +150,8 @@ npm run dist:mac
 │   ├── operations.js     # Volume normalization and command validation
 │   ├── preload.js        # IPC context bridge
 │   ├── renderer.js       # UI rendering and event handlers
+│   ├── shortcut-bindings.js # What the configured shortcuts mean, shared with the window
+│   ├── shortcuts.js      # Global shortcut registration
 │   ├── settings.js       # Settings persistence and validation
 │   ├── style.css         # UI stylesheet
 │   ├── volume.js         # Volume calculations and clamping

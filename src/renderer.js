@@ -40,7 +40,7 @@ const shortcutKeyInputs = $$('.shortcut-key-input[data-shortcut-key]');
 
 const isMac = window.monitor.platform === 'darwin';
 const NOT_AVAILABLE = `Not available on ${isMac ? 'macOS' : 'this system'}`;
-const KEYS = isMac ? { mod: '⌘', alt: '⌥', shift: '⇧' } : { mod: 'Ctrl', alt: 'Alt', shift: 'Shift' };
+const SHIFT_LABEL = isMac ? '⇧' : 'Shift';
 const darkSchemeQuery = typeof window.matchMedia === 'function'
   ? window.matchMedia('(prefers-color-scheme: dark)')
   : null;
@@ -53,6 +53,7 @@ let inputBusy = false;
 let inputConnected = false;
 let settings = null;
 let capabilities = { launchAtLogin: false, mute: false, power: false }; // Until the main process reports them.
+let shortcutNotice = null;
 let appInfo = null;
 
 // ---------------------------------------------------------------------------
@@ -321,7 +322,18 @@ function kbd(text) {
 function renderFooter() {
   shortcutFooter.replaceChildren();
   if (settings?.shortcutsEnabled) {
-    shortcutFooter.append(kbd(KEYS.mod), kbd(KEYS.alt), kbd('↑↓'), ` volume ±${settings.shortcutVolumeStep}%  ·  `, kbd('←→'), ` brightness ±${settings.shortcutBrightnessStep}%`);
+    let shown = '';
+    describeBindings(settings.shortcuts, isMac).forEach(({ feature, combos }, index) => {
+      if (index > 0) shortcutFooter.append('  ·  ');
+      combos.forEach(({ modifiers, keys }, position) => {
+        if (position > 0) shortcutFooter.append(' / ');
+        // Repeat the modifiers only when they differ from the ones just shown.
+        if (modifiers.join() !== shown) shortcutFooter.append(...modifiers.map(kbd));
+        shown = modifiers.join();
+        shortcutFooter.append(kbd(keys.join(keys.every(key => key.length === 1) ? '' : '/')));
+      });
+      shortcutFooter.append(` ${feature} ±${shortcutSteps(settings, feature).normal}%`);
+    });
   } else {
     const link = document.createElement('button');
     link.className = 'link-btn';
@@ -331,11 +343,19 @@ function renderFooter() {
   }
 }
 
-function shortcutDescription(current) {
-  return `${KEYS.mod}+${KEYS.alt}+↑/↓ volume ±${current.shortcutVolumeStep}% (${KEYS.shift} ±${current.volumeStep}%), ←/→ brightness ±${current.shortcutBrightnessStep}% (${KEYS.shift} ±${current.brightnessStep}%)`;
+function shortcutSteps(current, feature) {
+  return feature === 'brightness'
+    ? { normal: current.shortcutBrightnessStep, fine: current.brightnessStep }
+    : { normal: current.shortcutVolumeStep, fine: current.volumeStep };
 }
 
-$('#shortcut-desc').textContent = shortcutDescription({ shortcutVolumeStep: 2, volumeStep: 1, shortcutBrightnessStep: 5, brightnessStep: 1 });
+function shortcutDescription(current) {
+  return describeBindings(current.shortcuts, isMac).map(({ feature, combos, hasFineStep }) => {
+    const keys = combos.map(combo => [...combo.modifiers, combo.keys.join('/')].join('+')).join(' and ');
+    const { normal, fine } = shortcutSteps(current, feature);
+    return `${keys} ${feature} ±${normal}%${hasFineStep ? ` (${SHIFT_LABEL} ±${fine}%)` : ''}`;
+  }).join(', ');
+}
 
 // ---------------------------------------------------------------------------
 // Settings
@@ -393,13 +413,17 @@ function renderSettings() {
 
   // Render Custom Shortcuts
   if (settings.shortcuts) {
+    const fineActions = new Set(expandBindings(settings.shortcuts, isMac).filter(({ fine }) => fine).map(({ action }) => action));
     shortcutKeyInputs.forEach(input => {
       const key = input.dataset.shortcutKey;
       if (settings.shortcuts[key]) input.value = settings.shortcuts[key];
+      const fineHint = input.closest?.('.shortcut-config-row')?.querySelector('.shortcut-action-fine');
+      if (fineHint) fineHint.hidden = !fineActions.has(key);
     });
   }
 
   $('#shortcut-desc').textContent = shortcutDescription(settings);
+  showNotice($('#shortcut-notice'), shortcutNotice);
   renderFooter();
 }
 
@@ -408,7 +432,7 @@ async function saveSetting(patch, control) {
   if (control) control.disabled = true;
   try {
     const result = await window.monitor.setSettings(patch);
-    settings = result.settings;
+    ({ settings, shortcutNotice } = result);
     showNotice(settingsNotice, result.error);
   } catch (error) {
     showNotice(settingsNotice, formatError(error, 'Could not save settings.'));
@@ -475,7 +499,7 @@ shortcutKeyInputs.forEach(input => {
 });
 
 window.monitor.onSettingsChanged(next => {
-  settings = next;
+  ({ settings, shortcutNotice } = next);
   renderSettings();
 });
 
@@ -502,7 +526,7 @@ document.addEventListener('keydown', e => {
 
 async function loadSettings() {
   try {
-    ({ settings, capabilities } = await window.monitor.getSettings());
+    ({ settings, capabilities, shortcutNotice } = await window.monitor.getSettings());
     syncInputControls();
     if (standbyBtn && !capabilities.power) standbyBtn.title = NOT_AVAILABLE;
     if (!capabilities.mute) muteButton.title = speakerIconBtn.title = NOT_AVAILABLE;
