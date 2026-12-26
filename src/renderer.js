@@ -609,7 +609,7 @@ openFolderBtn?.addEventListener('click', async () => {
 copyDiagnosticsBtn?.addEventListener('click', async () => {
   try {
     const text = [
-      `DeskKit v${appInfo?.version || '0.1.8'}`,
+      `DeskKit v${appInfo?.version || 'unknown'}`,
       `Platform: ${appInfo?.platform || window.monitor.platform} (${appInfo?.arch || ''})`,
       `Backend: ${appInfo?.backend || 'DDC/CI'}`,
       `Features: ${formatSupportedFeatures(appInfo?.capabilities)}`,
