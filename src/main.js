@@ -7,11 +7,14 @@ const { createMonitorBackend } = require('./backend');
 const { createMonitorController } = require('./monitor-controller');
 const { createOsAudioSync } = require('./sync');
 const { createShortcuts } = require('./shortcuts');
-const { createSettingsStore, validatePatch } = require('./settings');
+const { createSettingsStore, migrateLegacySettings, validatePatch } = require('./settings');
 
-const APP_NAME = 'Monitron';
+const APP_NAME = 'DeskKit';
+const APP_ID = 'local.deskkit.app';
+const APP_REPOSITORY = 'https://github.com/matrostik/deskkit';
+const LEGACY_APP_NAMES = ['Monitron', 'monitron'];
 if (process.platform === 'win32') {
-  app.setAppUserModelId('local.monitron.app');
+  app.setAppUserModelId(APP_ID);
 }
 
 const SMOKE_TEST = process.argv.includes('--smoke-test');
@@ -204,7 +207,14 @@ function updateSettings(patch) {
 
 // Load persisted settings and apply them before the window is shown.
 function initSettings() {
-  settingsStore = createSettingsStore({ file: path.join(app.getPath('userData'), 'settings.json') });
+  const userDataDir = app.getPath('userData');
+  const settingsFile = path.join(userDataDir, 'settings.json');
+  const appDataDir = path.dirname(userDataDir);
+  migrateLegacySettings({
+    targetFile: settingsFile,
+    legacyFiles: LEGACY_APP_NAMES.map(name => path.join(appDataDir, name, 'settings.json'))
+  });
+  settingsStore = createSettingsStore({ file: settingsFile });
   let settings = settingsStore.load();
 
   // The OS is the source of truth for login items: the user may have removed it in System Settings.
@@ -332,7 +342,9 @@ function registerAppHandlers() {
     platform: process.platform,
     arch: process.arch,
     backend: backend.name,
+    capabilities: { ...backend.capabilities },
     targetDisplay: 'LG UltraWide 49WQ95C',
+    repository: APP_REPOSITORY,
     userDataPath: app.getPath('userData')
   }));
 

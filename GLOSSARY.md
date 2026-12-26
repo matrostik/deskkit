@@ -1,11 +1,11 @@
-# Monitron
+# DeskKit
 
 Controls the built-in settings of one physical monitor from the computers connected to it.
 
 ## Language
 
 **Monitor**:
-The physical display being controlled. Its own values are the truth, and they can change outside Monitron.
+The physical display being controlled. Its own values are the truth, and they can change outside DeskKit.
 _Avoid_: Screen, device
 
 **Feature**:
@@ -17,7 +17,7 @@ A **Feature** measured from 0 to 100: volume, brightness or contrast.
 _Avoid_: Slider value, percentage
 
 **Setting**:
-A saved preference for how Monitron behaves, as opposed to a **Feature** of the **Monitor**.
+A saved preference for how DeskKit behaves, as opposed to a **Feature** of the **Monitor**.
 _Avoid_: Option, config
 
 **Target**:

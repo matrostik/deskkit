@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { DEFAULTS, DEFAULT_PORTS, DEFAULT_SHORTCUTS, MAIN_TABS, normalize, validatePatch, createSettingsStore } = require('../src/settings');
+const { DEFAULTS, DEFAULT_PORTS, DEFAULT_SHORTCUTS, MAIN_TABS, normalize, validatePatch, migrateLegacySettings, createSettingsStore } = require('../src/settings');
 
 test('normalize falls back to defaults for missing or invalid values', () => {
   assert.deepEqual(normalize(null), DEFAULTS);
@@ -72,7 +72,7 @@ test('volume, brightness, and contrast steps retain defaults and accept whole pe
 });
 
 test('store persists updates and reloads them at startup', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'monitron-settings-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'deskkit-settings-'));
   const file = path.join(dir, 'nested', 'settings.json');
   try {
     const store = createSettingsStore({ file });
@@ -112,13 +112,77 @@ test('store persists updates and reloads them at startup', () => {
 });
 
 test('store recovers from a corrupt settings file', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'monitron-settings-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'deskkit-settings-'));
   const file = path.join(dir, 'settings.json');
   fs.writeFileSync(file, '{not json');
   const originalError = console.error;
   console.error = () => {};
   try {
     assert.deepEqual(createSettingsStore({ file }).load(), DEFAULTS);
+  } finally {
+    console.error = originalError;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('migrateLegacySettings copies the first existing legacy file without removing it', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'deskkit-migrate-'));
+  const legacyFile = path.join(dir, 'Monitron', 'settings.json');
+  const targetFile = path.join(dir, 'DeskKit', 'settings.json');
+  try {
+    fs.mkdirSync(path.dirname(legacyFile), { recursive: true });
+    fs.writeFileSync(legacyFile, '{"theme":"dark"}\n', 'utf8');
+
+    assert.equal(migrateLegacySettings({ targetFile, legacyFiles: [null, targetFile, legacyFile] }), true);
+    assert.equal(fs.readFileSync(targetFile, 'utf8'), '{"theme":"dark"}\n');
+    assert.equal(fs.existsSync(legacyFile), true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('migrateLegacySettings does not overwrite an existing target file', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'deskkit-migrate-'));
+  const legacyFile = path.join(dir, 'Monitron', 'settings.json');
+  const targetFile = path.join(dir, 'DeskKit', 'settings.json');
+  try {
+    fs.mkdirSync(path.dirname(legacyFile), { recursive: true });
+    fs.mkdirSync(path.dirname(targetFile), { recursive: true });
+    fs.writeFileSync(legacyFile, '{"theme":"dark"}\n', 'utf8');
+    fs.writeFileSync(targetFile, '{"theme":"light"}\n', 'utf8');
+
+    assert.equal(migrateLegacySettings({ targetFile, legacyFiles: [legacyFile] }), false);
+    assert.equal(fs.readFileSync(targetFile, 'utf8'), '{"theme":"light"}\n');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('migrateLegacySettings returns false when missing or falls back on copy failure', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'deskkit-migrate-'));
+  const targetFile = path.join(dir, 'DeskKit', 'settings.json');
+  const missingFile = path.join(dir, 'missing', 'settings.json');
+  const badFile = path.join(dir, 'bad', 'settings.json');
+  const goodFile = path.join(dir, 'good', 'settings.json');
+  const originalError = console.error;
+  console.error = () => {};
+  try {
+    assert.equal(migrateLegacySettings({ targetFile, legacyFiles: [missingFile] }), false);
+    assert.equal(migrateLegacySettings({ targetFile: '', legacyFiles: [goodFile] }), false);
+
+    fs.mkdirSync(path.dirname(goodFile), { recursive: true });
+    fs.writeFileSync(goodFile, '{"theme":"dark"}\n', 'utf8');
+    const fsImpl = {
+      existsSync: file => file === badFile || file === goodFile,
+      mkdirSync: (p, opts) => fs.mkdirSync(p, opts),
+      copyFileSync: (from, to) => {
+        if (from === badFile) throw new Error('permission denied');
+        fs.copyFileSync(from, to);
+      }
+    };
+
+    assert.equal(migrateLegacySettings({ targetFile, legacyFiles: [badFile, goodFile], fsImpl }), true);
+    assert.equal(fs.readFileSync(targetFile, 'utf8'), '{"theme":"dark"}\n');
   } finally {
     console.error = originalError;
     fs.rmSync(dir, { recursive: true, force: true });

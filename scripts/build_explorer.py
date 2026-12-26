@@ -19,7 +19,7 @@ html_content = f"""<!DOCTYPE html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Monitron - Design Variants Explorer</title>
+  <title>DeskKit - Design Variants Explorer</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -69,7 +69,7 @@ html_content = f"""<!DOCTYPE html>
       </div>
       <div>
         <div class="flex items-center gap-2">
-          <span class="font-semibold text-white tracking-tight text-sm">Monitron UI Explorer</span>
+          <span class="font-semibold text-white tracking-tight text-sm">DeskKit UI Explorer</span>
           <span class="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-400 font-semibold">5 Designs Available</span>
         </div>
         <p class="text-xs text-slate-400" id="currentThemeDesc">Variant A: Warm Milled Aluminum &amp; Safety Orange (Teenage Engineering / Dieter Rams Braun)</p>

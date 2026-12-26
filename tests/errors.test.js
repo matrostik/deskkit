@@ -5,7 +5,7 @@ const { sanitizeErrorMessage } = require('../src/errors');
 test('sanitizeErrorMessage extracts inner message from PowerShell wrappers', () => {
   const raw = [
     "Exception calling \"Run\" with \"3\" argument(s): \"Contrast read failed: DDC/CI invalid message length (0xC0262589)\"",
-    'At C:\\Users\\rhaito\\AppData\\Local\\Programs\\monitron\\resources\\app\\scripts\\windows-volume.ps1:124 char:1',
+    'At C:\\Users\\rhaito\\AppData\\Local\\Programs\\deskkit\\resources\\app\\scripts\\windows-volume.ps1:124 char:1',
     '+ [MonitorVolume]::Run($Operation, $Feature, $Value)',
     '+ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
     '    + CategoryInfo          : NotSpecified: (:) [], ParentContainsErrorRecordException',
@@ -19,7 +19,7 @@ test('sanitizeErrorMessage extracts inner message from PowerShell wrappers', () 
 });
 
 test('sanitizeErrorMessage strips PowerShell At/CategoryInfo traces from script throws', () => {
-  const raw = 'The active display is not identified as an LG monitor.\r\nAt C:\\monitron\\scripts\\windows-volume.ps1:17 char:21\r\n+ throw ...\r\n+ CategoryInfo : OperationStopped';
+  const raw = 'The active display is not identified as an LG monitor.\r\nAt C:\\deskkit\\scripts\\windows-volume.ps1:17 char:21\r\n+ throw ...\r\n+ CategoryInfo : OperationStopped';
   assert.equal(
     sanitizeErrorMessage(raw),
     'The active display is not identified as an LG monitor.'

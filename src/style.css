@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Monitron: Tactile Instrument Theme
+   DeskKit: Tactile Instrument Theme
    The main process sets nativeTheme.themeSource (system | light | dark), which
    drives prefers-color-scheme here so the active theme applies on first paint.
    ========================================================================== */

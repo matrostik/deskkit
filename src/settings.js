@@ -155,6 +155,22 @@ function mergeSettings(current, patch) {
   return next;
 }
 
+function migrateLegacySettings({ targetFile, legacyFiles = [], fsImpl = fs } = {}) {
+  if (!targetFile || !Array.isArray(legacyFiles) || fsImpl.existsSync(targetFile)) return false;
+  for (const legacyFile of legacyFiles) {
+    if (!legacyFile || legacyFile === targetFile) continue;
+    try {
+      if (!fsImpl.existsSync(legacyFile)) continue;
+      fsImpl.mkdirSync(path.dirname(targetFile), { recursive: true });
+      fsImpl.copyFileSync(legacyFile, targetFile);
+      return true;
+    } catch (error) {
+      console.error('Could not migrate legacy settings:', error.message);
+    }
+  }
+  return false;
+}
+
 function createSettingsStore({ file, fsImpl = fs } = {}) {
   if (!file) throw new Error('Settings file path is required');
   let current = normalize();
@@ -202,5 +218,6 @@ module.exports = {
   MAIN_TABS,
   normalize,
   validatePatch,
+  migrateLegacySettings,
   createSettingsStore
 };
