@@ -48,3 +48,6 @@ Thumbs.db
 
 # Local agent runtime state
 .zcc/
+
+# Installed copy of .agents/skills, for Claude Code
+.claude/skills/

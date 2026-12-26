@@ -1,11 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { toPercent, fromPercent, stepVolume, acceptMediaKey } = require('../src/volume');
-
-test('normalizes a monitor volume range', () => {
-  assert.equal(toPercent(40, 80), 50);
-  assert.equal(fromPercent(50, 80), 40);
-});
+const { stepVolume, acceptMediaKey } = require('../src/volume');
 
 test('volume steps clamp to the monitor range', () => {
   assert.equal(stepVolume(98, 5), 100);
@@ -34,8 +29,8 @@ test('a keyboard volume burst counts as one press', () => {
   assert.equal(opposite.accept, true);
 });
 
-test('rejects invalid monitor ranges and out of bounds values', () => {
-  assert.throws(() => toPercent(1, 0));
-  assert.throws(() => toPercent(101, 100));
-  assert.throws(() => fromPercent(-1, 100));
+test('rejects out of range volumes and invalid steps', () => {
+  assert.throws(() => stepVolume(101, 1));
+  assert.throws(() => stepVolume(-1, 1));
+  assert.throws(() => stepVolume(50, NaN));
 });

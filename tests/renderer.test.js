@@ -3,37 +3,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const { DEFAULTS } = require('../src/settings');
+const { loadBridge } = require('./helpers/bridge');
+const { element } = require('./helpers/element');
 
-function element(dataset = {}, id = '') {
-  const fine = Math.abs(Number(dataset.step)) === 1;
-  const childSpan = { textContent: '' };
-  return {
-    id,
-    dataset, value: '50', disabled: false, hidden: false, style: { setProperty() {} },
-    classList: {
-      items: new Set(),
-      toggle(name, force) {
-        if (force === undefined) {
-          if (this.items.has(name)) this.items.delete(name);
-          else this.items.add(name);
-        } else if (force) this.items.add(name);
-        else this.items.delete(name);
-      },
-      add(name) { this.items.add(name); },
-      contains(name) { return (name === 'step-fine' && fine) || this.items.has(name); }
-    },
-    listeners: {}, children: [],
-    addEventListener(name, callback) { this.listeners[name] = callback; },
-    setAttribute() {},
-    focus() {},
-    click() { if (this.listeners.click) return this.listeners.click(); },
-    querySelector(sel) { return sel === 'span' ? childSpan : null; },
-    replaceChildren() { this.children = []; },
-    append(...children) { this.children.push(...children); }
-  };
-}
-
-async function loadRenderer({ brightnessError = null, contrastError = null, inputError = null, initialSettings = {} } = {}) {
+async function loadRenderer({ brightnessError = null, contrastError = null, inputError = null, initialSettings = {}, prefersDark = null, initialMuted = false, capabilities = {}, unconfirmed = false } = {}) {
   const nodes = new Map();
   const get = selector => {
     if (!nodes.has(selector)) nodes.set(selector, element({}, selector.replace('#', '')));
@@ -58,43 +31,38 @@ async function loadRenderer({ brightnessError = null, contrastError = null, inpu
 
   let settings = { ...DEFAULTS, volumeStep: 3, largeVolumeStep: 9, shortcutVolumeStep: 7, brightnessStep: 2, largeBrightnessStep: 20, contrastStep: 2, largeContrastStep: 15, shortcutsEnabled: true, ...initialSettings };
   const writes = [];
+  const muteWrites = [];
   const brightnessWrites = [];
   const contrastWrites = [];
   const inputWrites = [];
   const powerWrites = [];
-  let settingsChanged;
+  const settingPatches = [];
   let failSave = false;
   let wheelCallback;
-  const monitor = {
-    platform: 'win32', read: async () => ({ current: 50, muted: false }),
-    set: async value => { writes.push(value); return { current: value, muted: false }; },
-    getSettings: async () => ({ settings, capabilities: { launchAtLogin: true } }),
-    setSettings: async patch => {
+  // Answer one feature channel the way the main process does.
+  const feature = (readResult, setWrites, { error = null, reply = {} } = {}) => ({ operation, value }) => {
+    if (error) throw new Error(error);
+    if (operation === 'read') return readResult;
+    if (operation === 'set') { setWrites.push(value); return { current: value, requested: value, confirmed: true, ...reply }; }
+    muteWrites.push(operation === 'mute');
+    return { ...readResult, muted: operation === 'mute' };
+  };
+  const bridge = loadBridge({
+    volume: feature({ current: 50, muted: initialMuted }, writes, { reply: { muted: false } }),
+    brightness: feature({ current: 75, requested: null }, brightnessWrites, { error: brightnessError }),
+    contrast: feature({ current: 70, requested: null }, contrastWrites, { error: contrastError }),
+    input: feature({ current: 15, maximum: 18 }, inputWrites, { error: inputError, reply: unconfirmed ? { current: null, confirmed: false } : {} }),
+    power: feature({ current: 1, maximum: 5 }, powerWrites, { reply: unconfirmed ? { current: null, confirmed: false } : {} }),
+    'settings-get': () => ({ settings, capabilities: { launchAtLogin: true, mute: true, power: true, ...capabilities } }),
+    'settings-set': patch => {
       if (failSave) throw new Error('Could not save settings');
-      settings = { ...settings, ...patch };
+      settingPatches.push(patch);
+      // The settings store merges shortcuts and ports one entry at a time.
+      settings = { ...settings, ...patch, shortcuts: { ...settings.shortcuts, ...patch.shortcuts } };
       return { settings };
     },
-    brightness: {
-      read: async () => { if (brightnessError) throw new Error(brightnessError); return { current: 75, requested: null }; },
-      set: async value => { brightnessWrites.push(value); return { current: value, requested: value }; },
-      onChanged() {}
-    },
-    contrast: {
-      read: async () => { if (contrastError) throw new Error(contrastError); return { current: 70, requested: null }; },
-      set: async value => { contrastWrites.push(value); return { current: value, requested: value }; },
-      onChanged() {}
-    },
-    input: {
-      read: async () => { if (inputError) throw new Error(inputError); return { current: 15, maximum: 18 }; },
-      set: async value => { inputWrites.push(value); return { current: value, maximum: 18 }; }
-    },
-    power: {
-      read: async () => ({ current: 1, maximum: 5 }),
-      standby: async () => { powerWrites.push(4); return { current: 4, maximum: 5 }; },
-      on: async () => { powerWrites.push(1); return { current: 1, maximum: 5 }; }
-    },
-    onChanged() {}, onOpenSettings() {}, onSettingsChanged(callback) { settingsChanged = callback; }
-  };
+    'app-info': () => ({ name: 'Monitron', version: '0.0.0', platform: 'win32' })
+  });
   const document = {
     querySelector: get,
     querySelectorAll: selector => ({
@@ -113,10 +81,18 @@ async function loadRenderer({ brightnessError = null, contrastError = null, inpu
     })[selector] || [],
     createElement: () => element(), documentElement: element(), body: element(), addEventListener() {}
   };
-  vm.runInNewContext(fs.readFileSync(require.resolve('../src/renderer'), 'utf8'), {
-    window: { monitor }, document, console, clearTimeout() {},
+  const mockWindow = { monitor: bridge.monitor };
+  if (prefersDark !== null) {
+    mockWindow.matchMedia = () => ({ matches: prefersDark, addEventListener() {} });
+  }
+  const context = vm.createContext({
+    window: mockWindow, document, console, clearTimeout() {},
     setTimeout(callback) { wheelCallback = callback; }
   });
+  // Same scripts, in the same order, as index.html.
+  for (const [, script] of fs.readFileSync(require.resolve('../src/index.html'), 'utf8').matchAll(/<script src="([^"]+)"/g)) {
+    vm.runInContext(fs.readFileSync(require.resolve(`../src/${script}`), 'utf8'), context);
+  }
   await new Promise(resolve => setImmediate(resolve));
   await new Promise(resolve => setImmediate(resolve));
   await new Promise(resolve => setImmediate(resolve));
@@ -124,8 +100,8 @@ async function loadRenderer({ brightnessError = null, contrastError = null, inpu
   return {
     get, buttons, brightnessButtons, contrastButtons, inputChips, inputs,
     mainTabs, defaultTabRadios, tabs, panes, portEnableCbs, portNameInputs, shortcutKeyInputs,
-    writes, brightnessWrites, contrastWrites, inputWrites, powerWrites, monitor,
-    changeSettings: settingsChanged, flushWheel: () => wheelCallback(), failSave: () => { failSave = true; }
+    writes, muteWrites, brightnessWrites, contrastWrites, inputWrites, powerWrites, settingPatches,
+    push: bridge.push, changeSettings: (next, shortcutNotice = null) => bridge.push('settings-changed', { settings: next, shortcutNotice }), flushWheel: () => wheelCallback(), failSave: () => { failSave = true; }
   };
 }
 
@@ -219,6 +195,11 @@ test('contrast failure stays in its card and leaves other controls usable', asyn
   assert.match(ui.get('#contrast-notice').textContent, /Contrast unavailable: VCP feature unsupported/);
   assert.equal(ui.get('#volume').disabled, false);
   assert.equal(ui.get('#brightness').disabled, false);
+});
+
+test("renderer removes Electron's prefix from error notices", async () => {
+  const ui = await loadRenderer({ contrastError: 'Contrast read failed' });
+  assert.equal(ui.get('#contrast-notice').textContent, 'Contrast unavailable: Contrast read failed');
 });
 
 test('input card reads active input and allows switching port', async () => {
@@ -339,4 +320,108 @@ test('custom shortcuts inputs save new key bindings', async () => {
   await inputVolUp.listeners.change();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(inputVolUp.value, 'Alt+PageUp');
+});
+
+test('titlebar theme toggle respects system theme and switches between light and dark', async () => {
+  const ui = await loadRenderer({ initialSettings: { theme: 'system' }, prefersDark: true });
+  const toggle = ui.get('#theme-toggle');
+  const sun = ui.get('#theme-icon-sun');
+  const moon = ui.get('#theme-icon-moon');
+
+  // System dark -> show sun icon to switch to light
+  assert.equal(sun.hidden, false);
+  assert.equal(moon.hidden, true);
+  assert.equal(toggle.attributes['aria-label'], 'Switch to light theme');
+
+  // Click toggles to light
+  await toggle.listeners.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(ui.settingPatches.at(-1), { theme: 'light' });
+  assert.equal(sun.hidden, true);
+  assert.equal(moon.hidden, false);
+  assert.equal(toggle.attributes['aria-label'], 'Switch to dark theme');
+  assert.equal(toggle.disabled, false);
+
+  // Click again toggles to dark
+  await toggle.listeners.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(ui.settingPatches.at(-1), { theme: 'dark' });
+  assert.equal(sun.hidden, false);
+  assert.equal(moon.hidden, true);
+
+  // External settings update syncs icons
+  ui.changeSettings({ ...DEFAULTS, theme: 'light' });
+  assert.equal(sun.hidden, true);
+  assert.equal(moon.hidden, false);
+});
+
+test('mute button mutes an unmuted monitor and then unmutes it', async () => {
+  const ui = await loadRenderer();
+  await ui.get('#mute').listeners.click();
+  assert.equal(ui.get('#mute-label').textContent, 'Unmute');
+  await ui.get('#mute').listeners.click();
+  assert.equal(ui.get('#mute-label').textContent, 'Mute');
+  assert.deepEqual(ui.muteWrites, [true, false]);
+});
+
+test('mute button unmutes a monitor that was already muted', async () => {
+  const ui = await loadRenderer({ initialMuted: true });
+  await ui.get('#mute').listeners.click();
+  assert.deepEqual(ui.muteWrites, [false]);
+  assert.equal(ui.get('#status').textContent, 'DDC/CI ready');
+});
+
+test('level changes made outside the window update their cards', async () => {
+  const ui = await loadRenderer();
+  ui.push('volume-changed', { current: 33, muted: true });
+  ui.push('brightness-changed', { current: 44 });
+  ui.push('contrast-changed', { current: 55 });
+  assert.deepEqual(['#value', '#brightness-value', '#contrast-value'].map(id => ui.get(id).textContent), ['33%', '44%', '55%']);
+  assert.equal(ui.get('#mute-label').textContent, 'Unmute');
+});
+
+test('unconfirmed input and standby changes are shown as requested', async () => {
+  const ui = await loadRenderer({ unconfirmed: true });
+  await ui.inputChips[2].listeners.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(ui.get('#input-notice').textContent, 'Switch requested: HDMI 1');
+  assert.equal(ui.get('#input-value').textContent, '—');
+  assert.equal(ui.inputChips.some(chip => chip.classList.contains('current')), false);
+  await ui.get('#standby-btn').listeners.click();
+  assert.equal(ui.get('#input-notice').textContent, 'Standby requested.');
+});
+
+test('features the system does not support are disabled and say why', async () => {
+  const ui = await loadRenderer({ initialMuted: null, capabilities: { mute: false, power: false } });
+  for (const id of ['#standby-btn', '#mute']) {
+    assert.equal(ui.get(id).disabled, true);
+    assert.match(ui.get(id).title, /Not available on/);
+  }
+  assert.equal(ui.inputChips[0].disabled, false);
+});
+
+const footerText = ui => ui.get('#shortcut-footer').children.map(child => child.textContent ?? child).join('');
+
+test('shortcut hints follow the configured keys', async () => {
+  const ui = await loadRenderer();
+  assert.equal(footerText(ui), 'CtrlAlt↑↓ volume ±7%  ·  ←→ brightness ±5%');
+  const custom = { volumeUp: 'Alt+PageUp', volumeDown: 'Alt+PageDown', brightnessUp: 'Alt+Shift+PageUp', brightnessDown: 'Ctrl+B' };
+  ui.changeSettings({ ...DEFAULTS, shortcutsEnabled: true, shortcuts: custom });
+  assert.equal(footerText(ui), 'AltPageUp/PageDown volume ±2%  ·  AltShiftPageUp / CtrlB brightness ±5%');
+  assert.equal(ui.get('#shortcut-desc').textContent, 'Alt+PageUp/PageDown volume ±2%, Alt+Shift+PageUp and Ctrl+B brightness ±5%');
+});
+
+test('settings name shortcuts that are not working', async () => {
+  const ui = await loadRenderer();
+  assert.equal(ui.get('#shortcut-notice').hidden, true);
+  ui.changeSettings(DEFAULTS, 'Not working: Ctrl+Alt+↑');
+  assert.equal(ui.get('#shortcut-notice').hidden, false);
+  assert.match(ui.get('#shortcut-notice').textContent, /Ctrl\+Alt\+↑/);
+});
+
+test('input buttons use the configured port name in their tooltip', async () => {
+  const ui = await loadRenderer();
+  assert.equal(ui.inputChips[3].title, 'Switch to USB-C');
+  ui.changeSettings({ ...DEFAULTS, ports: { ...DEFAULTS.ports, 18: { enabled: true, label: 'MacBook' } } });
+  assert.equal(ui.inputChips[3].title, 'Switch to MacBook');
 });

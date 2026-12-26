@@ -6,17 +6,6 @@ function validRange(value, maximum) {
   }
 }
 
-function toPercent(value, maximum) {
-  validRange(value, maximum);
-  return Math.round(value * 100 / maximum);
-}
-
-function fromPercent(percent, maximum) {
-  validRange(percent, 100);
-  if (!Number.isFinite(maximum) || maximum <= 0) throw new RangeError('Invalid monitor range');
-  return Math.round(percent * maximum / 100);
-}
-
 function stepVolume(current, step) {
   validRange(current, 100);
   if (!Number.isFinite(step)) throw new RangeError('Invalid volume step');
@@ -33,4 +22,4 @@ function acceptMediaKey(state, direction, now, quietMs) {
   return { at: now, direction, accept: true };
 }
 
-module.exports = { toPercent, fromPercent, stepVolume, acceptMediaKey };
+module.exports = { stepVolume, acceptMediaKey };

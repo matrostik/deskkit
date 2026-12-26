@@ -3,32 +3,18 @@
 const $ = selector => document.querySelector(selector);
 const $$ = selector => Array.from(document.querySelectorAll(selector));
 
-const slider = $('#volume');
-const value = $('#value');
 const status = $('#status');
 const statusBadge = $('#status-badge');
 const statusDot = $('#status-dot');
-const notice = $('#notice');
-const stepButtons = $$('#volume-card .step-btn');
-const presetChips = $$('#volume-card .preset-chip');
 const muteButton = $('#mute');
 const muteLabel = $('#mute-label');
 const speakerIconBtn = $('#speaker-icon-btn');
 const speakerSvg = $('#speaker-svg');
 const refreshBtn = $('#refresh');
+const themeToggle = $('#theme-toggle');
+const themeIconSun = $('#theme-icon-sun');
+const themeIconMoon = $('#theme-icon-moon');
 const shortcutFooter = $('#shortcut-footer');
-
-const brightnessSlider = $('#brightness');
-const brightnessValue = $('#brightness-value');
-const brightnessNotice = $('#brightness-notice');
-const brightnessStepButtons = $$('#brightness-card .step-btn');
-const brightnessPresetChips = $$('#brightness-card .preset-chip');
-
-const contrastSlider = $('#contrast');
-const contrastValue = $('#contrast-value');
-const contrastNotice = $('#contrast-notice');
-const contrastStepButtons = $$('#contrast-card .step-btn');
-const contrastPresetChips = $$('#contrast-card .preset-chip');
 
 const inputChips = $$('#input-card .input-chip');
 const inputValue = $('#input-value');
@@ -53,30 +39,65 @@ const portNameInputs = $$('.port-name-input[data-port-id]');
 const shortcutKeyInputs = $$('.shortcut-key-input[data-shortcut-key]');
 
 const isMac = window.monitor.platform === 'darwin';
-const KEYS = isMac ? { mod: '⌘', alt: '⌥', shift: '⇧' } : { mod: 'Ctrl', alt: 'Alt', shift: 'Shift' };
+const NOT_AVAILABLE = `Not available on ${isMac ? 'macOS' : 'this system'}`;
+const SHIFT_LABEL = isMac ? '⇧' : 'Shift';
+const darkSchemeQuery = typeof window.matchMedia === 'function'
+  ? window.matchMedia('(prefers-color-scheme: dark)')
+  : null;
 
 $('#win-close')?.addEventListener('click', () => window.monitor.close());
 $('#win-minimize')?.addEventListener('click', () => window.monitor.minimize());
 
-let muted = null;
-let busy = false;
-let connected = false;
-let brightnessBusy = false;
-let brightnessConnected = false;
-let contrastBusy = false;
-let contrastConnected = false;
 let currentInput = null;
 let inputBusy = false;
 let inputConnected = false;
 let settings = null;
+let capabilities = { launchAtLogin: false, mute: false, power: false }; // Until the main process reports them.
+let shortcutNotice = null;
 let appInfo = null;
+
+// ---------------------------------------------------------------------------
+// Error formatting
+// ---------------------------------------------------------------------------
+
+const IPC_ERROR_PREFIX = /^Error invoking remote method '[^']+':\s*(?:\w*Error:\s*)?/i;
+
+// Messages from the main process are already safe to show; only Electron's own prefix is removed here.
+function formatError(error, fallback) {
+  return (error?.message || '').replace(IPC_ERROR_PREFIX, '').trim() || fallback;
+}
+
+// ---------------------------------------------------------------------------
+// Theme quick toggle (titlebar Sun / Moon)
+// ---------------------------------------------------------------------------
+
+function isDarkThemeActive() {
+  if (settings?.theme === 'dark') return true;
+  if (settings?.theme === 'light') return false;
+  return !!darkSchemeQuery?.matches;
+}
+
+function syncThemeToggle() {
+  if (!themeToggle) return;
+  const isDark = isDarkThemeActive();
+  if (themeIconSun) themeIconSun.hidden = !isDark;
+  if (themeIconMoon) themeIconMoon.hidden = isDark;
+  const label = isDark ? 'Switch to light theme' : 'Switch to dark theme';
+  themeToggle.title = label;
+  themeToggle.setAttribute('aria-label', label);
+}
+
+themeToggle?.addEventListener('click', () => {
+  saveSetting({ theme: isDarkThemeActive() ? 'light' : 'dark' }, themeToggle);
+});
+darkSchemeQuery?.addEventListener?.('change', syncThemeToggle);
 
 // ---------------------------------------------------------------------------
 // Main Category Tabs Navigation (All / Audio / Picture / Inputs)
 // ---------------------------------------------------------------------------
 
 function switchMainTab(tabName) {
-  const target = ['all', 'audio', 'picture', 'inputs'].includes(tabName) ? tabName : 'all';
+  const target = mainTabs.some(tab => tab.dataset.mainTab === tabName) ? tabName : 'all';
   mainTabs.forEach(tab => {
     const isActive = tab.dataset.mainTab === target;
     tab.classList.toggle('active', isActive);
@@ -120,24 +141,6 @@ function updateSpeakerIcon(vol, isMuted) {
   else speakerSvg.innerHTML = SPEAKER + WAVE_1 + WAVE_2;
 }
 
-function updateVisuals(vol, isMuted) {
-  slider.value = vol;
-  value.textContent = `${vol}%`;
-  slider.style.setProperty('--vol-percent', `${vol}%`);
-  document.body.classList.toggle('is-muted', !!isMuted);
-  updateSpeakerIcon(vol, isMuted);
-  presetChips.forEach(chip => chip.classList.toggle('current', Number(chip.dataset.val) === vol));
-}
-
-function setMuted(next) {
-  muted = typeof next === 'boolean' ? next : null;
-  muteLabel.textContent = muted ? 'Unmute' : 'Mute';
-  muteButton.classList.toggle('active', !!muted);
-  muteButton.setAttribute('aria-pressed', String(!!muted));
-  speakerIconBtn.title = muted ? 'Unmute' : 'Mute';
-  document.body.classList.toggle('is-muted', !!muted);
-}
-
 function setStatus(state, text) {
   statusDot.className = `status-dot ${state}`;
   status.textContent = text;
@@ -149,277 +152,91 @@ function showNotice(element, message) {
   element.hidden = !message;
 }
 
-// Enable/disable every control from current state in one place.
-function syncControls() {
-  const volumeEnabled = connected && !busy;
-  slider.disabled = !volumeEnabled;
-  stepButtons.forEach(btn => { btn.disabled = !volumeEnabled; });
-  presetChips.forEach(chip => { chip.disabled = !volumeEnabled; });
-  muteButton.disabled = !volumeEnabled || muted === null;
-  speakerIconBtn.disabled = !volumeEnabled || muted === null;
+// If settings could not be loaded, every step is the smallest possible one.
+function configuredSteps(fineKey, largeKey) {
+  return () => ({ fine: settings?.[fineKey] ?? 1, large: settings?.[largeKey] ?? 1 });
+}
+
+function levelElements(id, { valueId = `${id}-value`, noticeId = `${id}-notice` } = {}) {
+  return {
+    slider: $(`#${id}`),
+    value: $(`#${valueId}`),
+    notice: $(`#${noticeId}`),
+    stepButtons: $$(`#${id}-card .step-btn`),
+    presetChips: $$(`#${id}-card .preset-chip`)
+  };
+}
+
+let muted = null;
+let muting = false;
+
+// The volume card adds mute, the speaker icon and the connection status to the shared level control.
+function renderVolumeState({ level, muted: nextMuted, status: state, busyText }) {
+  muted = nextMuted;
+  const label = muted ? 'Unmute' : 'Mute';
+  muteLabel.textContent = label;
+  if (capabilities.mute) speakerIconBtn.title = label;
+  muteButton.classList.toggle('active', !!muted);
+  muteButton.setAttribute('aria-pressed', String(!!muted));
+  document.body.classList.toggle('is-muted', !!muted);
+  updateSpeakerIcon(level, muted);
+
+  const busy = state === 'busy';
+  muteButton.disabled = speakerIconBtn.disabled = state === 'disconnected' || muting || muted === null;
   refreshBtn.disabled = busy;
   refreshBtn.querySelector('.refresh-icon')?.classList.toggle('spinning', busy);
+  setStatus(state, { busy: busyText, connected: 'DDC/CI ready', disconnected: 'Display unavailable' }[state]);
 }
 
-// Shared step-button and keydown handler used by volume, brightness, and contrast.
-function bindLevelControl({ slider: sliderEl, stepButtons: buttons, presetChips: chips, steps, isBusy, render, apply }) {
-  const step = direction => {
-    if (isBusy()) return;
-    const { fine, large } = steps();
-    const amount = direction < 0 ? -large : large;
-    const target = Math.max(0, Math.min(100, Number(sliderEl.value) + amount));
-    render(target);
-    apply(target);
-  };
+const volumeControl = createLevelControl({
+  name: 'Volume',
+  elements: levelElements('volume', { valueId: 'value', noticeId: 'notice' }),
+  bridge: window.monitor,
+  steps: configuredSteps('volumeStep', 'largeVolumeStep'),
+  formatError,
+  onState: renderVolumeState
+});
 
-  buttons.forEach(btn => btn.addEventListener('click', () => {
-    if (isBusy()) return;
-    const delta = Number(btn.dataset.step);
-    const target = Math.max(0, Math.min(100, Number(sliderEl.value) + delta));
-    render(target);
-    apply(target);
-  }));
+const brightnessControl = createLevelControl({
+  name: 'Brightness',
+  elements: levelElements('brightness'),
+  bridge: window.monitor.brightness,
+  steps: configuredSteps('brightnessStep', 'largeBrightnessStep'),
+  formatError
+});
 
-  chips.forEach(chip => chip.addEventListener('click', () => {
-    if (isBusy()) return;
-    const target = Number(chip.dataset.val);
-    render(target);
-    apply(target);
-  }));
+const contrastControl = createLevelControl({
+  name: 'Contrast',
+  elements: levelElements('contrast'),
+  bridge: window.monitor.contrast,
+  steps: configuredSteps('contrastStep', 'largeContrastStep'),
+  formatError
+});
 
-  sliderEl.addEventListener('input', () => render(Number(sliderEl.value)));
-  sliderEl.addEventListener('change', () => apply(Number(sliderEl.value)));
+const levelControls = [volumeControl, brightnessControl, contrastControl];
 
-  sliderEl.addEventListener('keydown', e => {
-    if (e.key === 'ArrowUp' || e.key === 'ArrowRight') {
-      e.preventDefault();
-      const delta = e.shiftKey ? steps().large : steps().fine;
-      const target = Math.max(0, Math.min(100, Number(sliderEl.value) + delta));
-      render(target);
-      apply(target);
-    } else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') {
-      e.preventDefault();
-      const delta = e.shiftKey ? steps().large : steps().fine;
-      const target = Math.max(0, Math.min(100, Number(sliderEl.value) - delta));
-      render(target);
-      apply(target);
-    }
-  });
-
-  let wheelTimer = null;
-  sliderEl.addEventListener('wheel', e => {
-    e.preventDefault();
-    const delta = (e.shiftKey ? steps().large : steps().fine) * (e.deltaY < 0 ? 1 : -1);
-    const target = Math.max(0, Math.min(100, Number(sliderEl.value) + delta));
-    render(target);
-    clearTimeout(wheelTimer);
-    wheelTimer = setTimeout(() => apply(target), 80);
-  }, { passive: false });
-}
-
-async function perform(operation, target) {
-  if (busy) return;
-  busy = true;
-  setStatus('busy', 'Communicating with display…');
-  syncControls();
-  try {
-    const result = operation === 'read'
-      ? await window.monitor.read()
-      : await window.monitor.set(target);
-    connected = true;
-    updateVisuals(result.current, result.muted);
-    setMuted(result.muted);
-    setStatus('connected', 'LG UltraWide 49WQ95C');
-    const mismatch = result.requested != null && result.current !== result.requested;
-    showNotice(notice, mismatch ? `Requested ${result.requested}%, but the monitor reports ${result.current}%.` : '');
-  } catch (error) {
-    connected = false;
-    value.textContent = '—';
-    setStatus('disconnected', 'Display unavailable');
-    showNotice(notice, error.message || 'The display did not respond.');
-  } finally {
-    busy = false;
-    syncControls();
-  }
-}
-
-async function performMuteToggle() {
-  if (busy || muted === null) return;
-  busy = true;
+async function toggleMute() {
+  if (muting || muted === null) return;
   const next = !muted;
-  setStatus('busy', `${next ? 'Muting' : 'Unmuting'}…`);
-  syncControls();
-  try {
-    const result = next ? await window.monitor.mute() : await window.monitor.unmute();
-    connected = true;
-    setMuted(result.muted);
-    setStatus('connected', 'LG UltraWide 49WQ95C');
-    showNotice(notice, '');
-  } catch (error) {
-    connected = false;
-    setStatus('disconnected', 'Display unavailable');
-    showNotice(notice, error.message || 'The display did not respond.');
-  } finally {
-    busy = false;
-    syncControls();
-  }
+  muting = true;
+  await volumeControl.run(async () => {
+    try {
+      return await window.monitor.mute(next);
+    } finally {
+      muting = false;
+    }
+  }, { busyText: next ? 'Muting…' : 'Unmuting…', action: next ? 'mute' : 'unmute' });
 }
 
-bindLevelControl({
-  slider,
-  stepButtons,
-  presetChips,
-  steps: () => ({ fine: settings?.volumeStep ?? 1, large: settings?.largeVolumeStep ?? 5 }),
-  isBusy: () => busy,
-  render: level => updateVisuals(level, muted),
-  apply: level => perform('set', level)
-});
-
-muteButton.addEventListener('click', performMuteToggle);
-speakerIconBtn.addEventListener('click', performMuteToggle);
-refreshBtn.addEventListener('click', () => perform('read'));
-
-window.monitor.onChanged(result => {
-  if (busy) return;
-  connected = true;
-  updateVisuals(result.current, result.muted);
-  setMuted(result.muted);
-  setStatus('connected', 'LG UltraWide 49WQ95C');
-  showNotice(notice, '');
-  syncControls();
-});
-
-// ---------------------------------------------------------------------------
-// Brightness UI
-// ---------------------------------------------------------------------------
-
-function updateBrightnessVisuals(level) {
-  brightnessSlider.value = level;
-  brightnessValue.textContent = `${level}%`;
-  brightnessSlider.style.setProperty('--vol-percent', `${level}%`);
-  brightnessPresetChips.forEach(chip => chip.classList.toggle('current', Number(chip.dataset.val) === level));
-}
-
-function syncBrightnessControls() {
-  const enabled = brightnessConnected && !brightnessBusy;
-  brightnessSlider.disabled = !enabled;
-  brightnessStepButtons.forEach(btn => { btn.disabled = !enabled; });
-  brightnessPresetChips.forEach(chip => { chip.disabled = !enabled; });
-}
-
-// Brightness failures stay inside the brightness card so volume keeps working.
-async function performBrightness(operation, target) {
-  if (brightnessBusy) return;
-  brightnessBusy = true;
-  syncBrightnessControls();
-  try {
-    const result = operation === 'read'
-      ? await window.monitor.brightness.read()
-      : await window.monitor.brightness.set(target);
-    brightnessConnected = true;
-    updateBrightnessVisuals(result.current);
-    const mismatch = result.requested != null && result.current !== result.requested;
-    showNotice(brightnessNotice, mismatch ? `Requested ${result.requested}%, but the monitor reports ${result.current}%.` : '');
-  } catch (error) {
-    brightnessConnected = false;
-    brightnessValue.textContent = '—';
-    showNotice(brightnessNotice, `Brightness unavailable: ${error.message || 'the monitor did not respond.'}`);
-  } finally {
-    brightnessBusy = false;
-    syncBrightnessControls();
-  }
-}
-
-bindLevelControl({
-  slider: brightnessSlider,
-  stepButtons: brightnessStepButtons,
-  presetChips: brightnessPresetChips,
-  steps: () => ({ fine: settings?.brightnessStep ?? 1, large: settings?.largeBrightnessStep ?? 10 }),
-  isBusy: () => brightnessBusy,
-  render: updateBrightnessVisuals,
-  apply: level => performBrightness('set', level)
-});
-
-window.monitor.brightness.onChanged(result => {
-  if (brightnessBusy) return;
-  brightnessConnected = true;
-  updateBrightnessVisuals(result.current);
-  showNotice(brightnessNotice, '');
-  syncBrightnessControls();
-});
-
-// ---------------------------------------------------------------------------
-// Contrast UI
-// ---------------------------------------------------------------------------
-
-function updateContrastVisuals(level) {
-  contrastSlider.value = level;
-  contrastValue.textContent = `${level}%`;
-  contrastSlider.style.setProperty('--vol-percent', `${level}%`);
-  contrastPresetChips.forEach(chip => chip.classList.toggle('current', Number(chip.dataset.val) === level));
-}
-
-function syncContrastControls() {
-  const enabled = contrastConnected && !contrastBusy;
-  contrastSlider.disabled = !enabled;
-  contrastStepButtons.forEach(btn => { btn.disabled = !enabled; });
-  contrastPresetChips.forEach(chip => { chip.disabled = !enabled; });
-}
-
-// Contrast failures stay inside the contrast card so volume and brightness keep working.
-async function performContrast(operation, target) {
-  if (contrastBusy) return;
-  contrastBusy = true;
-  syncContrastControls();
-  try {
-    const result = operation === 'read'
-      ? await window.monitor.contrast.read()
-      : await window.monitor.contrast.set(target);
-    contrastConnected = true;
-    updateContrastVisuals(result.current);
-    const mismatch = result.requested != null && result.current !== result.requested;
-    showNotice(contrastNotice, mismatch ? `Requested ${result.requested}%, but the monitor reports ${result.current}%.` : '');
-  } catch (error) {
-    contrastConnected = false;
-    contrastValue.textContent = '—';
-    showNotice(contrastNotice, `Contrast unavailable: ${error.message || 'the monitor did not respond.'}`);
-  } finally {
-    contrastBusy = false;
-    syncContrastControls();
-  }
-}
-
-bindLevelControl({
-  slider: contrastSlider,
-  stepButtons: contrastStepButtons,
-  presetChips: contrastPresetChips,
-  steps: () => ({ fine: settings?.contrastStep ?? 1, large: settings?.largeContrastStep ?? 10 }),
-  isBusy: () => contrastBusy,
-  render: updateContrastVisuals,
-  apply: level => performContrast('set', level)
-});
-
-window.monitor.contrast?.onChanged?.(result => {
-  if (contrastBusy) return;
-  contrastConnected = true;
-  updateContrastVisuals(result.current);
-  showNotice(contrastNotice, '');
-  syncContrastControls();
-});
+muteButton.addEventListener('click', toggleMute);
+speakerIconBtn.addEventListener('click', toggleMute);
 
 // ---------------------------------------------------------------------------
 // Input & Power UI
 // ---------------------------------------------------------------------------
 
-const PORT_LABELS = {
-  15: 'DisplayPort 1',
-  16: 'DisplayPort 2',
-  17: 'HDMI 1',
-  18: 'USB-C'
-};
-
 function getPortLabel(port) {
-  return settings?.ports?.[port]?.label || PORT_LABELS[port] || `Port ${port}`;
+  return settings?.ports?.[port]?.label || `Port ${port}`;
 }
 
 function updateInputVisuals(port) {
@@ -433,7 +250,7 @@ function updateInputVisuals(port) {
 function syncInputControls() {
   const enabled = inputConnected && !inputBusy;
   inputChips.forEach(chip => { chip.disabled = !enabled; });
-  if (standbyBtn) standbyBtn.disabled = !enabled;
+  if (standbyBtn) standbyBtn.disabled = !enabled || !capabilities.power;
 }
 
 async function performInput(operation, target) {
@@ -451,13 +268,14 @@ async function performInput(operation, target) {
       showNotice(inputNotice, `Switching to ${label}…`);
       const result = await window.monitor.input.set(target);
       inputConnected = true;
-      updateInputVisuals(result?.current || target);
-      showNotice(inputNotice, `Switched to ${label}`);
+      // The monitor may stop answering once it switches away, so only claim what it confirmed.
+      updateInputVisuals(result.confirmed ? result.current : null);
+      showNotice(inputNotice, result.confirmed ? `Switched to ${label}` : `Switch requested: ${label}`);
     }
   } catch (error) {
     inputConnected = false;
     inputValue.textContent = '—';
-    showNotice(inputNotice, `Input unavailable: ${error.message || 'the monitor did not respond.'}`);
+    showNotice(inputNotice, `Input unavailable: ${formatError(error, 'the monitor did not respond.')}`);
   } finally {
     inputBusy = false;
     syncInputControls();
@@ -470,10 +288,10 @@ async function performStandby() {
   syncInputControls();
   try {
     showNotice(inputNotice, 'Putting display into standby…');
-    await window.monitor.power.standby();
-    showNotice(inputNotice, 'Display in standby mode.');
+    const { confirmed } = await window.monitor.power.standby();
+    showNotice(inputNotice, confirmed ? 'Display in standby mode.' : 'Standby requested.');
   } catch (error) {
-    showNotice(inputNotice, `Could not set standby: ${error.message || 'no response.'}`);
+    showNotice(inputNotice, `Could not set standby: ${formatError(error, 'no response.')}`);
   } finally {
     inputBusy = false;
     syncInputControls();
@@ -502,7 +320,18 @@ function kbd(text) {
 function renderFooter() {
   shortcutFooter.replaceChildren();
   if (settings?.shortcutsEnabled) {
-    shortcutFooter.append(kbd(KEYS.mod), kbd(KEYS.alt), kbd('↑↓'), ` volume ±${settings.shortcutVolumeStep}%  ·  `, kbd('←→'), ` brightness ±${settings.shortcutBrightnessStep}%`);
+    let shown = '';
+    describeBindings(settings.shortcuts, isMac).forEach(({ feature, combos }, index) => {
+      if (index > 0) shortcutFooter.append('  ·  ');
+      combos.forEach(({ modifiers, keys }, position) => {
+        if (position > 0) shortcutFooter.append(' / ');
+        // Repeat the modifiers only when they differ from the ones just shown.
+        if (modifiers.join() !== shown) shortcutFooter.append(...modifiers.map(kbd));
+        shown = modifiers.join();
+        shortcutFooter.append(kbd(keys.join(keys.every(key => key.length === 1) ? '' : '/')));
+      });
+      shortcutFooter.append(` ${feature} ±${shortcutSteps(settings, feature).normal}%`);
+    });
   } else {
     const link = document.createElement('button');
     link.className = 'link-btn';
@@ -512,22 +341,19 @@ function renderFooter() {
   }
 }
 
+function shortcutSteps(current, feature) {
+  return feature === 'brightness'
+    ? { normal: current.shortcutBrightnessStep, fine: current.brightnessStep }
+    : { normal: current.shortcutVolumeStep, fine: current.volumeStep };
+}
+
 function shortcutDescription(current) {
-  return `${KEYS.mod}+${KEYS.alt}+↑/↓ volume ±${current.shortcutVolumeStep}% (${KEYS.shift} ±${current.volumeStep}%), ←/→ brightness ±${current.shortcutBrightnessStep}% (${KEYS.shift} ±${current.brightnessStep}%)`;
+  return describeBindings(current.shortcuts, isMac).map(({ feature, combos, hasFineStep }) => {
+    const keys = combos.map(combo => [...combo.modifiers, combo.keys.join('/')].join('+')).join(' and ');
+    const { normal, fine } = shortcutSteps(current, feature);
+    return `${keys} ${feature} ±${normal}%${hasFineStep ? ` (${SHIFT_LABEL} ±${fine}%)` : ''}`;
+  }).join(', ');
 }
-
-// Show the configured fine/large step on each ± button.
-function labelStepButtons(buttons, fineStep, largeStep) {
-  buttons.forEach(button => {
-    const direction = Math.sign(Number(button.dataset.step));
-    const step = button.classList.contains('step-fine') ? fineStep : largeStep;
-    button.dataset.step = String(direction * step);
-    button.textContent = `${direction < 0 ? '−' : '+'}${step}`;
-    button.title = `${direction < 0 ? 'Decrease' : 'Increase'} by ${step}%`;
-  });
-}
-
-$('#shortcut-desc').textContent = shortcutDescription({ shortcutVolumeStep: 2, volumeStep: 1, shortcutBrightnessStep: 5, brightnessStep: 1 });
 
 // ---------------------------------------------------------------------------
 // Settings
@@ -553,12 +379,11 @@ settingsTabs.forEach(tab => {
 function renderSettings() {
   if (!settings) return;
   themeRadios.forEach(radio => { radio.checked = radio.value === settings.theme; });
-  defaultTabRadios.forEach(radio => { radio.checked = radio.value === (settings.defaultMainTab || 'all'); });
+  defaultTabRadios.forEach(radio => { radio.checked = radio.value === settings.defaultMainTab; });
   settingSwitches.forEach(input => { input.checked = !!settings[input.dataset.setting]; });
   stepInputs.forEach(input => { input.value = settings[input.dataset.setting]; });
-  labelStepButtons(stepButtons, settings.volumeStep, settings.largeVolumeStep);
-  labelStepButtons(brightnessStepButtons, settings.brightnessStep, settings.largeBrightnessStep);
-  labelStepButtons(contrastStepButtons, settings.contrastStep, settings.largeContrastStep);
+  levelControls.forEach(control => control.labelSteps());
+  syncThemeToggle();
 
   // Render Port Configuration in Settings & Main view
   if (settings.ports) {
@@ -575,6 +400,7 @@ function renderSettings() {
       const pConf = settings.ports[portId];
       if (pConf) {
         chip.hidden = !pConf.enabled;
+        chip.title = `Switch to ${getPortLabel(portId)}`;
         const textSpan = chip.querySelector('span');
         if (textSpan && pConf.label) textSpan.textContent = pConf.label;
       }
@@ -586,13 +412,17 @@ function renderSettings() {
 
   // Render Custom Shortcuts
   if (settings.shortcuts) {
+    const fineActions = new Set(expandBindings(settings.shortcuts, isMac).filter(({ fine }) => fine).map(({ action }) => action));
     shortcutKeyInputs.forEach(input => {
       const key = input.dataset.shortcutKey;
       if (settings.shortcuts[key]) input.value = settings.shortcuts[key];
+      const fineHint = input.closest?.('.shortcut-config-row')?.querySelector('.shortcut-action-fine');
+      if (fineHint) fineHint.hidden = !fineActions.has(key);
     });
   }
 
   $('#shortcut-desc').textContent = shortcutDescription(settings);
+  showNotice($('#shortcut-notice'), shortcutNotice);
   renderFooter();
 }
 
@@ -601,10 +431,10 @@ async function saveSetting(patch, control) {
   if (control) control.disabled = true;
   try {
     const result = await window.monitor.setSettings(patch);
-    settings = result.settings;
+    ({ settings, shortcutNotice } = result);
     showNotice(settingsNotice, result.error);
   } catch (error) {
-    showNotice(settingsNotice, error.message);
+    showNotice(settingsNotice, formatError(error, 'Could not save settings.'));
   } finally {
     if (control) control.disabled = wasDisabled;
     renderSettings();
@@ -668,7 +498,7 @@ shortcutKeyInputs.forEach(input => {
 });
 
 window.monitor.onSettingsChanged(next => {
-  settings = next;
+  ({ settings, shortcutNotice } = next);
   renderSettings();
 });
 
@@ -695,8 +525,10 @@ document.addEventListener('keydown', e => {
 
 async function loadSettings() {
   try {
-    const { settings: loaded, capabilities } = await window.monitor.getSettings();
-    settings = loaded;
+    ({ settings, capabilities, shortcutNotice } = await window.monitor.getSettings());
+    syncInputControls();
+    if (standbyBtn && !capabilities.power) standbyBtn.title = NOT_AVAILABLE;
+    if (!capabilities.mute) muteButton.title = speakerIconBtn.title = NOT_AVAILABLE;
     if (!capabilities.launchAtLogin) {
       const input = $('.switch[data-setting="launchAtLogin"]');
       input.disabled = true;
@@ -706,7 +538,7 @@ async function loadSettings() {
       switchMainTab(settings.defaultMainTab);
     }
   } catch (error) {
-    showNotice(settingsNotice, `Could not load settings: ${error.message}`);
+    showNotice(settingsNotice, `Could not load settings: ${formatError(error, 'unexpected error.')}`);
   }
   renderSettings();
 }
@@ -751,14 +583,14 @@ openFolderBtn?.addEventListener('click', async () => {
       if (res && res.error) showNotice(settingsNotice, res.error);
     }
   } catch (error) {
-    showNotice(settingsNotice, error.message);
+    showNotice(settingsNotice, formatError(error, 'Could not open settings folder.'));
   }
 });
 
 copyDiagnosticsBtn?.addEventListener('click', async () => {
   try {
     const text = [
-      `Monitron v${appInfo?.version || '0.1.7'}`,
+      `Monitron v${appInfo?.version || '0.1.8'}`,
       `Platform: ${appInfo?.platform || window.monitor.platform} (${appInfo?.arch || ''})`,
       `Backend: ${appInfo?.backend || 'DDC/CI'}`,
       `Target: ${appInfo?.targetDisplay || 'LG UltraWide 49WQ95C'}`,
@@ -781,7 +613,7 @@ copyDiagnosticsBtn?.addEventListener('click', async () => {
       }, 1500);
     }
   } catch (error) {
-    showNotice(settingsNotice, `Failed to copy: ${error.message}`);
+    showNotice(settingsNotice, `Failed to copy: ${formatError(error, 'clipboard unavailable.')}`);
   }
 });
 
@@ -789,13 +621,16 @@ copyDiagnosticsBtn?.addEventListener('click', async () => {
 // Startup
 // ---------------------------------------------------------------------------
 
-syncControls();
-syncBrightnessControls();
-syncContrastControls();
+// One card at a time: every read shares the same DDC/CI connection.
+async function refreshAll() {
+  for (const control of levelControls) await control.refresh();
+  await performInput('read');
+}
+
+refreshBtn.addEventListener('click', refreshAll);
+
 syncInputControls();
-loadSettings();
+syncThemeToggle();
 loadAbout();
-perform('read')
-  .then(() => performBrightness('read'))
-  .then(() => performContrast('read'))
-  .then(() => performInput('read'));
+// Port names and steps come from the settings, so load them before the first readings.
+loadSettings().then(refreshAll);

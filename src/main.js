@@ -1,13 +1,13 @@
 'use strict';
 const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, nativeTheme, globalShortcut, dialog, shell, clipboard } = require('electron');
-const { execFile } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
-const { parseRequest } = require('./operations');
-const { createMacBackend } = require('./macos');
-const { stepVolume, acceptMediaKey } = require('./volume');
+const { FEATURES } = require('./operations');
+const { createMonitorBackend } = require('./backend');
+const { createMonitorController } = require('./monitor-controller');
 const { createOsAudioSync } = require('./sync');
-const { createSettingsStore, DEFAULT_SHORTCUTS } = require('./settings');
+const { createShortcuts } = require('./shortcuts');
+const { createSettingsStore, validatePatch } = require('./settings');
 
 const APP_NAME = 'Monitron';
 if (process.platform === 'win32') {
@@ -15,44 +15,19 @@ if (process.platform === 'win32') {
 }
 
 const SMOKE_TEST = process.argv.includes('--smoke-test');
-const WINDOW_BACKGROUND = { dark: '#1c1c1e', light: '#f2f2f7' };
+const WINDOW_BACKGROUND = { dark: '#15171a', light: '#eceef1' };
 
-let queue = Promise.resolve();
 let tray;
 let window;
 let quitting = false;
 let osSync;
 let settingsStore;
-let lastKnownMonitorVolume = null;
-let lastKnownMonitorMuted = null;
-let syncDebounceTimer = null;
-let registeredKeys = [];
 
-function request(raw) {
-  const operation = parseRequest(raw);
-  if (process.platform === 'darwin') {
-    const binary = path.join(__dirname, '..', 'vendor', 'm1ddc', 'm1ddc');
-    const runMac = args => new Promise((resolve, reject) => execFile(binary, args, { timeout: 8000 }, (err, stdout, stderr) => err ? reject(new Error(stderr.trim() || stdout.trim() || 'Build the macOS helper with npm run build:mac')) : resolve(stdout)));
-    const run = () => createMacBackend(runMac)(operation);
-    const next = queue.then(run, run);
-    queue = next.catch(() => {});
-    return next;
-  }
-  if (process.platform !== 'win32') return Promise.reject(new Error('Unsupported operating system.'));
-  const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, '..', 'scripts', 'windows-volume.ps1'), '-Operation', operation.operation, '-Feature', operation.feature];
-  if (operation.operation === 'set') args.push('-Percent', String(operation.value));
-  const run = () => new Promise((resolve, reject) => execFile('powershell.exe', args, { timeout: 8000, windowsHide: true }, (err, stdout, stderr) => {
-    if (err) return reject(new Error(stderr.trim() || err.message));
-    try {
-      resolve(JSON.parse(stdout.trim()));
-    } catch {
-      reject(new Error('Invalid monitor response'));
-    }
-  }));
-  const next = queue.then(run, run);
-  queue = next.catch(() => {});
-  return next;
-}
+const backend = createMonitorBackend();
+const monitor = createMonitorController({
+  backend: backend.execute,
+  onChange: (feature, result) => sendToWindow(`${feature}-changed`, result)
+});
 
 function sendToWindow(channel, payload) {
   if (window && !window.isDestroyed()) window.webContents.send(channel, payload);
@@ -109,108 +84,37 @@ function applyLoginItem(enabled) {
 // Global shortcuts
 // ---------------------------------------------------------------------------
 
-function getActiveShortcuts() {
-  const custom = settingsStore ? settingsStore.get().shortcuts : DEFAULT_SHORTCUTS;
-  const list = [
-    [custom.volumeUp || DEFAULT_SHORTCUTS.volumeUp, 'volume', 1, 'shortcutVolumeStep'],
-    [custom.volumeDown || DEFAULT_SHORTCUTS.volumeDown, 'volume', -1, 'shortcutVolumeStep'],
-    [custom.brightnessUp || DEFAULT_SHORTCUTS.brightnessUp, 'brightness', 1, 'shortcutBrightnessStep'],
-    [custom.brightnessDown || DEFAULT_SHORTCUTS.brightnessDown, 'brightness', -1, 'shortcutBrightnessStep']
-  ];
-  const fineList = [];
-  for (const [key, feature, dir] of list) {
-    const stepSetting = feature === 'brightness' ? 'brightnessStep' : 'volumeStep';
-    const parts = key.split('+');
-    if (!parts.map(p => p.toLowerCase()).includes('shift') && parts.length > 1) {
-      const fineKey = [...parts.slice(0, -1), 'Shift', parts[parts.length - 1]].join('+');
-      fineList.push([fineKey, feature, dir, stepSetting]);
-    }
-  }
-  return [...list, ...fineList];
+// Presses merged into one burst reject with the same error object, so show each error only once.
+const reportedErrors = new WeakSet();
+function reportShortcutError(error) {
+  if (error.discarded || reportedErrors.has(error)) return;
+  reportedErrors.add(error);
+  dialog.showErrorBox(APP_NAME, error.message);
 }
 
-function unregisterShortcuts() {
-  for (const key of registeredKeys) {
+const shortcuts = createShortcuts({
+  registrar: globalShortcut,
+  onPress: async ({ feature, direction, fine }) => {
+    const settings = settingsStore.get();
+    const size = feature === 'brightness'
+      ? (fine ? settings.brightnessStep : settings.shortcutBrightnessStep)
+      : (fine ? settings.volumeStep : settings.shortcutVolumeStep);
     try {
-      globalShortcut.unregister(key);
-    } catch {
-      // ignore
+      await monitor.step(feature, direction * size);
+    } catch (error) {
+      reportShortcutError(error);
     }
   }
-  registeredKeys = [];
-}
-
-function registerShortcuts() {
-  unregisterShortcuts();
-  const shortcuts = getActiveShortcuts();
-  const newlyRegistered = [];
-  const ok = shortcuts.every(([key, feature, direction, setting]) => {
-    const registered = globalShortcut.register(key, async () => {
-      try {
-        const step = direction * settingsStore.get()[setting];
-        const reading = await request({ feature, operation: 'read' });
-        const result = await request({ feature, operation: 'set', value: stepVolume(reading.current, step) });
-        if (feature === 'brightness') {
-          sendToWindow('brightness-changed', result);
-          return;
-        }
-        lastKnownMonitorVolume = result.current;
-        if (osSync) osSync.setOsVolume(result.current);
-        sendToWindow('volume-changed', result);
-      } catch (error) {
-        dialog.showErrorBox(APP_NAME, error.message);
-      }
-    });
-    if (registered) newlyRegistered.push(key);
-    return registered;
-  });
-  if (!ok) {
-    for (const key of newlyRegistered) {
-      try { globalShortcut.unregister(key); } catch {}
-    }
-    registeredKeys = [];
-    return false;
-  }
-  registeredKeys = newlyRegistered;
-  return true;
-}
+});
 
 // ---------------------------------------------------------------------------
 // OS audio sync: keeps the monitor volume aligned with the OS volume
 // ---------------------------------------------------------------------------
 
-const MEDIA_KEY_QUIET_MS = 120;
-let mediaKeyState = { at: Number.NEGATIVE_INFINITY, direction: 0 };
-let mediaKeyWrite = null;
-let pendingMediaDirection = null;
-
 function applyMediaKey(direction) {
-  const decision = acceptMediaKey(mediaKeyState, direction, Date.now(), MEDIA_KEY_QUIET_MS);
-  mediaKeyState = { at: decision.at, direction: decision.direction };
-  if (!decision.accept) return;
-  pendingMediaDirection = direction;
-  if (mediaKeyWrite) return;
-  const write = async () => {
-    while (pendingMediaDirection !== null) {
-      const directionNow = pendingMediaDirection;
-      pendingMediaDirection = null;
-      const step = directionNow * settingsStore.get().shortcutVolumeStep;
-      if (!Number.isInteger(lastKnownMonitorVolume)) {
-        const reading = await request({ operation: 'read' });
-        lastKnownMonitorVolume = reading.current;
-      }
-      const target = stepVolume(lastKnownMonitorVolume, step);
-      const result = await request({ operation: 'set', value: target });
-      lastKnownMonitorVolume = result.current;
-      sendToWindow('volume-changed', result);
-    }
-  };
-  mediaKeyWrite = write()
-    .catch(err => {
-      console.error('Keyboard volume sync failed:', err.message);
-      pendingMediaDirection = null;
-    })
-    .finally(() => { mediaKeyWrite = null; });
+  monitor.mediaKey(direction, settingsStore.get().shortcutVolumeStep).catch(error => {
+    if (!error.discarded) console.error('Keyboard volume key failed:', error.message);
+  });
 }
 
 function startOsSync() {
@@ -227,50 +131,13 @@ function startOsSync() {
         if (response === 0) shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility');
       }).catch(err => console.error('Could not show the accessibility prompt:', err.message));
     },
-    onVolumeChange: async (osVolume, osMuted, isInitial) => {
-      // On start, align the monitor with the current OS volume.
-      if (isInitial) {
-        try {
-          const result = await request({ operation: 'set', value: osVolume });
-          lastKnownMonitorVolume = result.current;
-          if (osMuted) {
-            await request({ operation: 'mute' });
-            lastKnownMonitorMuted = true;
-          }
-          sendToWindow('volume-changed', { current: result.current, muted: osMuted });
-        } catch (err) {
-          console.error('Initial OS-to-monitor volume sync failed:', err.message);
-        }
-        return;
-      }
-
-      if (lastKnownMonitorVolume === osVolume && lastKnownMonitorMuted === osMuted) return;
-
-      clearTimeout(syncDebounceTimer);
-      syncDebounceTimer = setTimeout(async () => {
-        try {
-          let lastResult = null;
-          if (lastKnownMonitorVolume !== osVolume) {
-            lastResult = await request({ operation: 'set', value: osVolume });
-            lastKnownMonitorVolume = lastResult.current;
-          }
-          if (lastKnownMonitorMuted !== osMuted) {
-            lastResult = await request({ operation: osMuted ? 'mute' : 'unmute' });
-            lastKnownMonitorMuted = lastResult.muted;
-          }
-          if (lastResult) sendToWindow('volume-changed', lastResult);
-        } catch (err) {
-          console.error('OS volume sync update failed:', err.message);
-        }
-      }, 120);
-    }
+    onVolumeChange: monitor.osVolumeChanged
   });
+  monitor.attachOsAudio(osSync);
 }
 
 function stopOsSync() {
-  clearTimeout(syncDebounceTimer);
-  mediaKeyState = { at: Number.NEGATIVE_INFINITY, direction: 0 };
-  pendingMediaDirection = null;
+  monitor.detachOsAudio();
   if (osSync) osSync.stop();
   osSync = null;
 }
@@ -295,15 +162,9 @@ function applySettings(previous, next) {
     }
   }
 
-  const shortcutsChanged = previous.shortcutsEnabled !== next.shortcutsEnabled ||
-    JSON.stringify(previous.shortcuts) !== JSON.stringify(next.shortcuts);
-
-  if (shortcutsChanged) {
-    if (!next.shortcutsEnabled) unregisterShortcuts();
-    else if (!registerShortcuts()) {
-      corrections.shortcutsEnabled = false;
-      errors.push('Could not register the global shortcuts. They may already be in use by another app.');
-    }
+  if (previous.shortcutsEnabled !== next.shortcutsEnabled) {
+    if (next.shortcutsEnabled) shortcuts.enable(next.shortcuts);
+    else shortcuts.disable();
   }
 
   if (previous.syncOsVolume !== next.syncOsVolume) {
@@ -315,13 +176,30 @@ function applySettings(previous, next) {
   return { settings, error: errors.join(' ') || null };
 }
 
+// Check and bind new shortcuts before saving, so a shortcut that cannot work is never stored.
 function updateSettings(patch) {
   const previous = settingsStore.get();
-  const next = settingsStore.update(patch);
-  const outcome = applySettings(previous, next);
+  const accepted = validatePatch(patch);
+  let refusal = null;
+  if (accepted.shortcuts) {
+    const wanted = { ...previous.shortcuts, ...accepted.shortcuts };
+    refusal = shortcuts.replace(previous.shortcuts, wanted);
+    if (refusal) delete accepted.shortcuts;
+  }
+
+  let next = previous;
+  try {
+    if (Object.keys(accepted).length) next = settingsStore.update(accepted);
+  } catch (error) {
+    if (accepted.shortcuts && previous.shortcutsEnabled) shortcuts.enable(previous.shortcuts);
+    throw error;
+  }
+
+  const { settings, error } = applySettings(previous, next);
+  const state = { settings, shortcutNotice: shortcuts.notice() };
   buildTrayMenu();
-  sendToWindow('settings-changed', outcome.settings);
-  return outcome;
+  sendToWindow('settings-changed', state);
+  return { ...state, error: [refusal, error].filter(Boolean).join(' ') || null };
 }
 
 // Load persisted settings and apply them before the window is shown.
@@ -338,10 +216,8 @@ function initSettings() {
   applyTheme(settings.theme);
 
   if (!SMOKE_TEST) {
-    if (settings.shortcutsEnabled && !registerShortcuts()) {
-      settings = settingsStore.update({ shortcutsEnabled: false });
-      console.error('Global shortcuts could not be registered at startup; disabled.');
-    }
+    if (settings.shortcutsEnabled) shortcuts.enable(settings.shortcuts);
+    if (shortcuts.notice()) console.error(shortcuts.notice());
     if (settings.syncOsVolume) startOsSync();
   }
   return settings;
@@ -350,6 +226,20 @@ function initSettings() {
 // ---------------------------------------------------------------------------
 // Tray
 // ---------------------------------------------------------------------------
+
+// Tray clicks have no window to report to, so show any problem in a dialog.
+function changeSettingFromTray(patch) {
+  let message;
+  try {
+    const { error, shortcutNotice } = updateSettings(patch);
+    message = error || ('shortcutsEnabled' in patch && shortcutNotice);
+  } catch (error) {
+    console.error('Could not save a setting from the tray:', error.message);
+    message = 'Could not save the setting.';
+    buildTrayMenu(); // Put the clicked checkbox back.
+  }
+  if (message) dialog.showErrorBox(APP_NAME, message);
+}
 
 function buildTrayMenu() {
   if (!tray) return;
@@ -362,16 +252,13 @@ function buildTrayMenu() {
       label: 'Global shortcuts',
       type: 'checkbox',
       checked: settings.shortcutsEnabled,
-      click: item => {
-        const { error } = updateSettings({ shortcutsEnabled: item.checked });
-        if (error) dialog.showErrorBox(APP_NAME, error);
-      }
+      click: item => changeSettingFromTray({ shortcutsEnabled: item.checked })
     },
     {
       label: 'Sync with system volume',
       type: 'checkbox',
       checked: settings.syncOsVolume,
-      click: item => updateSettings({ syncOsVolume: item.checked })
+      click: item => changeSettingFromTray({ syncOsVolume: item.checked })
     },
     {
       label: 'Appearance',
@@ -379,7 +266,7 @@ function buildTrayMenu() {
         label,
         type: 'radio',
         checked: settings.theme === value,
-        click: () => updateSettings({ theme: value })
+        click: () => changeSettingFromTray({ theme: value })
       }))
     },
     { type: 'separator' },
@@ -421,35 +308,18 @@ if (!SMOKE_TEST && !app.requestSingleInstanceLock()) {
   app.whenReady().then(start);
 }
 
-function start() {
-  applyDockIcon();
-  Menu.setApplicationMenu(null);
-  const settings = initSettings();
-
+function registerMonitorHandlers() {
   // Each channel pins its feature so the renderer cannot address the other one by mistake.
-  ipcMain.handle('volume', async (_event, operation) => {
-    const result = await request({ ...operation, feature: 'volume' });
-    if (operation.operation === 'set' && Number.isInteger(result.current)) {
-      lastKnownMonitorVolume = result.current;
-      if (osSync) osSync.setOsVolume(result.current);
-    } else if ((operation.operation === 'mute' || operation.operation === 'unmute') && typeof result.muted === 'boolean') {
-      lastKnownMonitorMuted = result.muted;
-      if (osSync) osSync.setOsMute(result.muted);
-    } else if (operation.operation === 'read') {
-      lastKnownMonitorVolume = result.current;
-      lastKnownMonitorMuted = result.muted;
-    }
-    return result;
-  });
+  for (const feature of FEATURES) {
+    ipcMain.handle(feature, (_event, operation) => monitor.request({ ...operation, feature }));
+  }
+}
 
-  ipcMain.handle('brightness', (_event, operation) => request({ ...operation, feature: 'brightness' }));
-  ipcMain.handle('contrast', (_event, operation) => request({ ...operation, feature: 'contrast' }));
-  ipcMain.handle('input', (_event, operation) => request({ ...operation, feature: 'input' }));
-  ipcMain.handle('power', (_event, operation) => request({ ...operation, feature: 'power' }));
-
+function registerAppHandlers() {
   ipcMain.handle('settings-get', () => ({
     settings: settingsStore.get(),
-    capabilities: { launchAtLogin: loginItemSupported() }
+    shortcutNotice: shortcuts.notice(),
+    capabilities: { launchAtLogin: loginItemSupported(), ...backend.capabilities }
   }));
   ipcMain.handle('settings-set', (_event, patch) => updateSettings(patch));
 
@@ -461,9 +331,7 @@ function start() {
     nodeVersion: process.versions.node,
     platform: process.platform,
     arch: process.arch,
-    backend: process.platform === 'win32'
-      ? 'Windows DDC/CI (dxva2)'
-      : (process.platform === 'darwin' ? 'macOS Apple Silicon (m1ddc)' : 'Unsupported'),
+    backend: backend.name,
     targetDisplay: 'LG UltraWide 49WQ95C',
     userDataPath: app.getPath('userData')
   }));
@@ -481,9 +349,21 @@ function start() {
     clipboard.writeText(String(text || ''));
     return true;
   });
+}
 
+function registerWindowHandlers() {
+  ipcMain.handle('window-minimize', () => {
+    if (!window.isDestroyed()) window.minimize();
+  });
+  ipcMain.handle('window-close', () => {
+    if (!quitting && !window.isDestroyed()) window.hide();
+    else app.quit();
+  });
+}
+
+function createMainWindow() {
   window = new BrowserWindow({
-    width: 380,
+    width: 400,
     height: 720,
     show: false,
     resizable: false,
@@ -504,27 +384,33 @@ function start() {
   nativeTheme.on('updated', () => {
     if (!window.isDestroyed()) window.setBackgroundColor(currentBackground());
   });
+}
 
-  ipcMain.handle('window-minimize', () => {
-    if (!window.isDestroyed()) window.minimize();
+function quitAfterSmokeTest() {
+  window.webContents.once('did-finish-load', async () => {
+    try {
+      const result = await monitor.request({ operation: 'read' });
+      if (!Number.isInteger(result.current)) throw new Error('Invalid volume result');
+      console.log('Electron smoke test passed; monitor volume:', result.current);
+      app.exit(0);
+    } catch (error) {
+      console.error(error.message);
+      app.exit(1);
+    }
   });
-  ipcMain.handle('window-close', () => {
-    if (!quitting && !window.isDestroyed()) window.hide();
-    else app.quit();
-  });
+}
+
+function start() {
+  applyDockIcon();
+  Menu.setApplicationMenu(null);
+  const settings = initSettings();
+  registerMonitorHandlers();
+  registerAppHandlers();
+  registerWindowHandlers();
+  createMainWindow();
 
   if (SMOKE_TEST) {
-    window.webContents.once('did-finish-load', async () => {
-      try {
-        const result = await request({ operation: 'read' });
-        if (!Number.isInteger(result.current)) throw new Error('Invalid volume result');
-        console.log('Electron smoke test passed; monitor volume:', result.current);
-        app.exit(0);
-      } catch (error) {
-        console.error(error.message);
-        app.exit(1);
-      }
-    });
+    quitAfterSmokeTest();
   } else {
     createTray();
     window.on('close', event => { if (!quitting) { event.preventDefault(); window.hide(); } });

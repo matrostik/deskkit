@@ -113,7 +113,7 @@ See [monitor-control-research.md](monitor-control-research.md) for protocol deta
 - Optional media-key integration when the monitor is the selected audio output.
 - Picture-by-picture audio source, KVM, or proprietary LG settings only after their protocols are established for the exact model.
 
-User-triggered switching is conditional on validation. The intended release does not perform autonomous input switching, startup volume restoration, firmware changes, or factory resets. Current Windows audio synchronization code can set monitor volume at startup; review that behavior against this decision before release. No cloud account or network service is required.
+User-triggered switching is conditional on validation. The intended release does not perform autonomous input switching, startup volume restoration, firmware changes, or factory resets. One exception, decided 2026-12-26: when system volume sync starts, the lower of the monitor and system volumes is applied to both, and both are muted if either is. Starting sync therefore never makes either side louder. No cloud account or network service is required.
 
 ## User experience
 
@@ -208,7 +208,7 @@ Implement discovery, identity, queueing, capability state, volume/mute behavior,
 
 Implement compact panels, shortcuts, pending/confirmed states, settings, launch-at-login, and diagnostics export. Add accessible names, keyboard navigation, high-contrast and dark appearance support.
 
-**Exit:** the primary workflow is usable entirely from the keyboard, with no silent audio-route or startup-volume changes.
+**Exit:** the primary workflow is usable entirely from the keyboard, with no silent audio-route changes and no startup-volume changes beyond the sync alignment described under Scope.
 
 ### 4. Packaging and acceptance: proposed 2–4 engineering days
 
