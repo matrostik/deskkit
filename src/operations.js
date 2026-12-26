@@ -1,17 +1,6 @@
 'use strict';
 // Monitor features Monitron can control over DDC/CI.
 const FEATURES = Object.freeze(['volume', 'brightness', 'contrast', 'input', 'power']);
-const INPUT_MAP = Object.freeze({
-  15: 'DisplayPort 1',
-  16: 'DisplayPort 2',
-  17: 'HDMI 1',
-  18: 'HDMI 2 / USB-C'
-});
-const POWER_MAP = Object.freeze({
-  1: 'On',
-  4: 'Standby'
-});
-
 function parseRequest(request) {
   const feature = request?.feature ?? 'volume';
   if (!FEATURES.includes(feature)) throw new Error('Invalid monitor feature');
@@ -38,4 +27,4 @@ function parseRequest(request) {
   throw new Error(`Invalid operation or ${feature}`);
 }
 
-module.exports = { FEATURES, INPUT_MAP, POWER_MAP, parseRequest };
+module.exports = { FEATURES, parseRequest };

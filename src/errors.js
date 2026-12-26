@@ -1,16 +1,15 @@
 'use strict';
 
-const IPC_PREFIX = /^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/i;
 const PS_METHOD_CALL = /Exception calling "[^"]+" with "\d+" argument\(s\):\s*"([^"]+)"/;
 const PS_TRACE_TAIL = /\s+(?:At\s+(?:[A-Za-z]:\\|\/|line:\d+)|\+\s+CategoryInfo\b)[\s\S]*$/i;
 
-// Strip Electron IPC and PowerShell ErrorRecord wrappers so user-facing notices
+// Strip PowerShell ErrorRecord wrappers so user-facing notices
 // stay concise and never leak local script paths or stack details.
 function sanitizeErrorMessage(raw, fallback = 'The display did not respond.') {
   const input = typeof raw === 'string'
     ? raw
     : (raw && typeof raw.message === 'string' ? raw.message : '');
-  let text = input.trim().replace(IPC_PREFIX, '').trim();
+  let text = input.trim();
   if (!text) return fallback;
 
   const methodMatch = text.match(PS_METHOD_CALL);

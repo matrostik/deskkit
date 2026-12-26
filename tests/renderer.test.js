@@ -6,7 +6,7 @@ const { DEFAULTS } = require('../src/settings');
 const { loadBridge } = require('./helpers/bridge');
 const { element } = require('./helpers/element');
 
-async function loadRenderer({ brightnessError = null, contrastError = null, inputError = null, initialSettings = {}, prefersDark = null, initialMuted = false } = {}) {
+async function loadRenderer({ brightnessError = null, contrastError = null, inputError = null, initialSettings = {}, prefersDark = null, initialMuted = false, capabilities = {}, unconfirmed = false } = {}) {
   const nodes = new Map();
   const get = selector => {
     if (!nodes.has(selector)) nodes.set(selector, element({}, selector.replace('#', '')));
@@ -43,7 +43,7 @@ async function loadRenderer({ brightnessError = null, contrastError = null, inpu
   const feature = (readResult, setWrites, { error = null, reply = {} } = {}) => ({ operation, value }) => {
     if (error) throw new Error(error);
     if (operation === 'read') return readResult;
-    if (operation === 'set') { setWrites.push(value); return { current: value, requested: value, ...reply }; }
+    if (operation === 'set') { setWrites.push(value); return { current: value, requested: value, confirmed: true, ...reply }; }
     muteWrites.push(operation === 'mute');
     return { ...readResult, muted: operation === 'mute' };
   };
@@ -51,9 +51,9 @@ async function loadRenderer({ brightnessError = null, contrastError = null, inpu
     volume: feature({ current: 50, muted: initialMuted }, writes, { reply: { muted: false } }),
     brightness: feature({ current: 75, requested: null }, brightnessWrites, { error: brightnessError }),
     contrast: feature({ current: 70, requested: null }, contrastWrites, { error: contrastError }),
-    input: feature({ current: 15, maximum: 18 }, inputWrites, { error: inputError }),
-    power: feature({ current: 1, maximum: 5 }, powerWrites),
-    'settings-get': () => ({ settings, capabilities: { launchAtLogin: true } }),
+    input: feature({ current: 15, maximum: 18 }, inputWrites, { error: inputError, reply: unconfirmed ? { current: null, confirmed: false } : {} }),
+    power: feature({ current: 1, maximum: 5 }, powerWrites, { reply: unconfirmed ? { current: null, confirmed: false } : {} }),
+    'settings-get': () => ({ settings, capabilities: { launchAtLogin: true, mute: true, power: true, ...capabilities } }),
     'settings-set': patch => {
       if (failSave) throw new Error('Could not save settings');
       settingPatches.push(patch);
@@ -196,13 +196,9 @@ test('contrast failure stays in its card and leaves other controls usable', asyn
   assert.equal(ui.get('#brightness').disabled, false);
 });
 
-test('renderer strips Electron IPC and PowerShell stack traces from error notices', async () => {
-  const rawError = "Error invoking remote method 'contrast': Error: Exception calling \"Run\" with \"3\" argument(s): \"Contrast read failed: DDC/CI invalid message length (0xC0262589)\" At C:\\Users\\rhaito\\AppData\\Local\\Programs\\monitron\\resources\\app\\scripts\\windows-volume.ps1:124 char:1 + [MonitorVolume]::Run($Operation, $Feature, $Value) + ~~~~~ + CategoryInfo : NotSpecified";
-  const ui = await loadRenderer({ contrastError: rawError });
-  assert.equal(
-    ui.get('#contrast-notice').textContent,
-    'Contrast unavailable: Contrast read failed: DDC/CI invalid message length (0xC0262589)'
-  );
+test("renderer removes Electron's prefix from error notices", async () => {
+  const ui = await loadRenderer({ contrastError: 'Contrast read failed' });
+  assert.equal(ui.get('#contrast-notice').textContent, 'Contrast unavailable: Contrast read failed');
 });
 
 test('input card reads active input and allows switching port', async () => {
@@ -381,4 +377,24 @@ test('level changes made outside the window update their cards', async () => {
   ui.push('contrast-changed', { current: 55 });
   assert.deepEqual(['#value', '#brightness-value', '#contrast-value'].map(id => ui.get(id).textContent), ['33%', '44%', '55%']);
   assert.equal(ui.get('#mute-label').textContent, 'Unmute');
+});
+
+test('unconfirmed input and standby changes are shown as requested', async () => {
+  const ui = await loadRenderer({ unconfirmed: true });
+  await ui.inputChips[2].listeners.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(ui.get('#input-notice').textContent, 'Switch requested: HDMI 1');
+  assert.equal(ui.get('#input-value').textContent, '—');
+  assert.equal(ui.inputChips.some(chip => chip.classList.contains('current')), false);
+  await ui.get('#standby-btn').listeners.click();
+  assert.equal(ui.get('#input-notice').textContent, 'Standby requested.');
+});
+
+test('features the system does not support are disabled and say why', async () => {
+  const ui = await loadRenderer({ initialMuted: null, capabilities: { mute: false, power: false } });
+  for (const id of ['#standby-btn', '#mute']) {
+    assert.equal(ui.get(id).disabled, true);
+    assert.match(ui.get(id).title, /Not available on/);
+  }
+  assert.equal(ui.inputChips[0].disabled, false);
 });

@@ -1,11 +1,9 @@
 'use strict';
 const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, nativeTheme, globalShortcut, dialog, shell, clipboard } = require('electron');
-const { execFile } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { FEATURES } = require('./operations');
-const { createMacBackend } = require('./macos');
-const { createWindowsBackend } = require('./windows');
+const { createMonitorBackend } = require('./backend');
 const { createMonitorController } = require('./monitor-controller');
 const { createOsAudioSync } = require('./sync');
 const { createSettingsStore, DEFAULT_SHORTCUTS } = require('./settings');
@@ -25,17 +23,9 @@ let osSync;
 let settingsStore;
 let registeredKeys = [];
 
-function createBackend() {
-  if (process.platform === 'win32') return createWindowsBackend();
-  if (process.platform === 'darwin') {
-    const binary = path.join(__dirname, '..', 'vendor', 'm1ddc', 'm1ddc');
-    return createMacBackend(args => new Promise((resolve, reject) => execFile(binary, args, { timeout: 8000 }, (err, stdout, stderr) => err ? reject(new Error(stderr.trim() || stdout.trim() || 'Build the macOS helper with npm run build:mac')) : resolve(stdout))));
-  }
-  return async () => { throw new Error('Unsupported operating system.'); };
-}
-
+const backend = createMonitorBackend();
 const monitor = createMonitorController({
-  backend: createBackend(),
+  backend: backend.execute,
   onChange: (feature, result) => sendToWindow(`${feature}-changed`, result)
 });
 
@@ -368,7 +358,7 @@ function start() {
 
   ipcMain.handle('settings-get', () => ({
     settings: settingsStore.get(),
-    capabilities: { launchAtLogin: loginItemSupported() }
+    capabilities: { launchAtLogin: loginItemSupported(), ...backend.capabilities }
   }));
   ipcMain.handle('settings-set', (_event, patch) => updateSettings(patch));
 
@@ -380,9 +370,7 @@ function start() {
     nodeVersion: process.versions.node,
     platform: process.platform,
     arch: process.arch,
-    backend: process.platform === 'win32'
-      ? 'Windows DDC/CI (dxva2)'
-      : (process.platform === 'darwin' ? 'macOS Apple Silicon (m1ddc)' : 'Unsupported'),
+    backend: backend.name,
     targetDisplay: 'LG UltraWide 49WQ95C',
     userDataPath: app.getPath('userData')
   }));

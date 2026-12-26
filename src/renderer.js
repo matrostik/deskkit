@@ -39,6 +39,7 @@ const portNameInputs = $$('.port-name-input[data-port-id]');
 const shortcutKeyInputs = $$('.shortcut-key-input[data-shortcut-key]');
 
 const isMac = window.monitor.platform === 'darwin';
+const NOT_AVAILABLE = `Not available on ${isMac ? 'macOS' : 'this system'}`;
 const KEYS = isMac ? { mod: '⌘', alt: '⌥', shift: '⇧' } : { mod: 'Ctrl', alt: 'Alt', shift: 'Shift' };
 const darkSchemeQuery = typeof window.matchMedia === 'function'
   ? window.matchMedia('(prefers-color-scheme: dark)')
@@ -51,27 +52,18 @@ let currentInput = null;
 let inputBusy = false;
 let inputConnected = false;
 let settings = null;
+let capabilities = { launchAtLogin: false, mute: false, power: false }; // Until the main process reports them.
 let appInfo = null;
 
 // ---------------------------------------------------------------------------
-// Error formatting (strip Electron IPC and PowerShell ErrorRecord wrappers)
+// Error formatting
 // ---------------------------------------------------------------------------
 
-const IPC_ERROR_PREFIX = /^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/i;
-const PS_METHOD_ERROR = /Exception calling "[^"]+" with "\d+" argument\(s\):\s*"([^"]+)"/;
-const PS_TRACE_TAIL = /\s+(?:At\s+(?:[A-Za-z]:\\|\/|line:\d+)|\+\s+CategoryInfo\b)[\s\S]*$/i;
+const IPC_ERROR_PREFIX = /^Error invoking remote method '[^']+':\s*(?:\w*Error:\s*)?/i;
 
-function formatError(error, fallback = 'The display did not respond.') {
-  const raw = typeof error === 'string' ? error : (error?.message || '');
-  let text = raw.trim().replace(IPC_ERROR_PREFIX, '').trim();
-  if (!text) return fallback;
-  const methodMatch = text.match(PS_METHOD_ERROR);
-  if (methodMatch && methodMatch[1].trim()) {
-    text = methodMatch[1].trim();
-  } else {
-    text = text.replace(PS_TRACE_TAIL, '').trim();
-  }
-  return text.replace(/\s+/g, ' ').trim() || fallback;
+// Messages from the main process are already safe to show; only Electron's own prefix is removed here.
+function formatError(error, fallback) {
+  return (error?.message || '').replace(IPC_ERROR_PREFIX, '').trim() || fallback;
 }
 
 // ---------------------------------------------------------------------------
@@ -177,7 +169,7 @@ function renderVolumeState({ level, muted: nextMuted, status: state, busyText })
   muted = nextMuted;
   const label = muted ? 'Unmute' : 'Mute';
   muteLabel.textContent = label;
-  speakerIconBtn.title = label;
+  if (capabilities.mute) speakerIconBtn.title = label;
   muteButton.classList.toggle('active', !!muted);
   muteButton.setAttribute('aria-pressed', String(!!muted));
   document.body.classList.toggle('is-muted', !!muted);
@@ -259,7 +251,7 @@ function updateInputVisuals(port) {
 function syncInputControls() {
   const enabled = inputConnected && !inputBusy;
   inputChips.forEach(chip => { chip.disabled = !enabled; });
-  if (standbyBtn) standbyBtn.disabled = !enabled;
+  if (standbyBtn) standbyBtn.disabled = !enabled || !capabilities.power;
 }
 
 async function performInput(operation, target) {
@@ -277,8 +269,9 @@ async function performInput(operation, target) {
       showNotice(inputNotice, `Switching to ${label}…`);
       const result = await window.monitor.input.set(target);
       inputConnected = true;
-      updateInputVisuals(result?.current || target);
-      showNotice(inputNotice, `Switched to ${label}`);
+      // The monitor may stop answering once it switches away, so only claim what it confirmed.
+      updateInputVisuals(result.confirmed ? result.current : null);
+      showNotice(inputNotice, result.confirmed ? `Switched to ${label}` : `Switch requested: ${label}`);
     }
   } catch (error) {
     inputConnected = false;
@@ -296,8 +289,8 @@ async function performStandby() {
   syncInputControls();
   try {
     showNotice(inputNotice, 'Putting display into standby…');
-    await window.monitor.power.standby();
-    showNotice(inputNotice, 'Display in standby mode.');
+    const { confirmed } = await window.monitor.power.standby();
+    showNotice(inputNotice, confirmed ? 'Display in standby mode.' : 'Standby requested.');
   } catch (error) {
     showNotice(inputNotice, `Could not set standby: ${formatError(error, 'no response.')}`);
   } finally {
@@ -509,8 +502,10 @@ document.addEventListener('keydown', e => {
 
 async function loadSettings() {
   try {
-    const { settings: loaded, capabilities } = await window.monitor.getSettings();
-    settings = loaded;
+    ({ settings, capabilities } = await window.monitor.getSettings());
+    syncInputControls();
+    if (standbyBtn && !capabilities.power) standbyBtn.title = NOT_AVAILABLE;
+    if (!capabilities.mute) muteButton.title = speakerIconBtn.title = NOT_AVAILABLE;
     if (!capabilities.launchAtLogin) {
       const input = $('.switch[data-setting="launchAtLogin"]');
       input.disabled = true;

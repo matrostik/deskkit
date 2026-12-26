@@ -2,9 +2,9 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { sanitizeErrorMessage } = require('../src/errors');
 
-test('sanitizeErrorMessage extracts inner message from PowerShell and Electron IPC wrappers', () => {
+test('sanitizeErrorMessage extracts inner message from PowerShell wrappers', () => {
   const raw = [
-    "Error invoking remote method 'contrast': Error: Exception calling \"Run\" with \"3\" argument(s): \"Contrast read failed: DDC/CI invalid message length (0xC0262589)\"",
+    "Exception calling \"Run\" with \"3\" argument(s): \"Contrast read failed: DDC/CI invalid message length (0xC0262589)\"",
     'At C:\\Users\\rhaito\\AppData\\Local\\Programs\\monitron\\resources\\app\\scripts\\windows-volume.ps1:124 char:1',
     '+ [MonitorVolume]::Run($Operation, $Feature, $Value)',
     '+ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
@@ -15,14 +15,6 @@ test('sanitizeErrorMessage extracts inner message from PowerShell and Electron I
   assert.equal(
     sanitizeErrorMessage(raw),
     'Contrast read failed: DDC/CI invalid message length (0xC0262589)'
-  );
-});
-
-test('sanitizeErrorMessage strips Electron IPC prefix from clean backend errors', () => {
-  const err = new Error("Error invoking remote method 'brightness': Error: Brightness read failed: DDC/CI I2C bus busy (0xC0262582)");
-  assert.equal(
-    sanitizeErrorMessage(err),
-    'Brightness read failed: DDC/CI I2C bus busy (0xC0262582)'
   );
 });
 

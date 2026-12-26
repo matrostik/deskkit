@@ -110,12 +110,14 @@ public static class MonitorVolume {
       if(!ReadVCPWithRetry(p[0].handle,code,out type,out current,out max,out lastError)) throw new Exception(label + " read failed: " + DescribeError(lastError));
       if(isContinuous && (type!=1 || max != 100 || current > max)) throw new Exception("Unsupported or unverified " + feature + " range");
       bool set = operation == "set";
+      bool answered = true;
       if(set) {
         if(!SetVCPWithRetry(p[0].handle,code,(uint)val,out lastError)) throw new Exception(label + " write failed: " + DescribeError(lastError));
         System.Threading.Thread.Sleep(POST_WRITE_SETTLE_MS);
         if (feature == "input" || feature == "power") {
           if (!ReadVCPWithRetry(p[0].handle,code,out type,out current,out max,out lastError)) {
-            current = (uint)val;
+            // The monitor may stop answering once it switches away, so report the value as unknown.
+            answered = false;
           }
         } else {
           if(!ReadVCPWithRetry(p[0].handle,code,out type,out current,out max,out lastError)) throw new Exception(label + " was sent but readback failed: " + DescribeError(lastError));
@@ -135,7 +137,7 @@ public static class MonitorVolume {
         System.Threading.Thread.Sleep(POST_WRITE_SETTLE_MS);
         if(!ReadVCPWithRetry(p[0].handle,0x8d,out muteType,out muteValue,out muteMax,out lastError) || muteValue!=requestedMute) throw new Exception("Mute was sent but could not be confirmed");
       }
-      return "{\"current\":"+current+",\"maximum\":"+max+",\"requested\":"+(set?val.ToString():"null")+",\"muted\":"+(muteAvailable?(muteValue==1?"true":"false"):"null")+"}";
+      return "{\"current\":"+(answered?current.ToString():"null")+",\"maximum\":"+max+",\"requested\":"+(set?val.ToString():"null")+",\"muted\":"+(muteAvailable?(muteValue==1?"true":"false"):"null")+"}";
     } finally {DestroyPhysicalMonitors(count,p);}
   }
 }

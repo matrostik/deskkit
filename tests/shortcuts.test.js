@@ -31,7 +31,7 @@ function loadShortcuts() {
     return { current: operation === 'set' ? value : 50 };
   };
   const context = vm.createContext({
-    require: name => name === 'electron' ? electron : name === './windows' ? { createWindowsBackend: () => backend }
+    require: name => name === 'electron' ? electron : name === './backend' ? { createMonitorBackend: () => ({ capabilities: {}, execute: backend }) }
       : name.startsWith('.') ? require(path.join('../src', name)) : require(name),
     process: { platform: 'win32', argv: [] }, __dirname: path.resolve('src'), console,
     store: {

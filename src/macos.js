@@ -14,8 +14,6 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 function createMacBackend(run, { delay = pause } = {}) {
   return async raw => {
     const request = parseRequest(raw);
-    if (request.operation === 'mute' || request.operation === 'unmute') throw new Error('Mute is not yet verified on macOS.');
-    if (request.feature === 'power') throw new Error('Power control is not yet implemented on macOS backend.');
     const list = await run(['display', 'list', 'detailed']);
     const entries = list.split(/(?=^\[\d+\] )/m).filter(Boolean);
     const matches = entries.filter(e => /\b(?:LG\s+ULTRAWIDE|49WQ95C)\b/i.test(e) && /Vendor:\s*\d+\s*\(0x1e6d\)/i.test(e));
@@ -44,13 +42,23 @@ function createMacBackend(run, { delay = pause } = {}) {
     if ((isContinuous && maximum !== EXPECTED_MAXIMUM) || current > maximum) {
       throw new Error(`Unsupported or unverified ${request.feature} range`);
     }
-    if (request.operation === 'set') {
+    if (request.operation === 'set' && request.feature === 'input') {
+      // Send an input switch once: the monitor may stop answering this computer, and a retry could undo a newer switch.
+      if (current !== request.value) {
+        await run(['display', id, 'set', name, String(request.value)]);
+        try {
+          current = await readUntil('get', value => value === request.value);
+        } catch {
+          current = null;
+        }
+      }
+    } else if (request.operation === 'set') {
       for (let attempt = 0; attempt < WRITE_ATTEMPTS && current !== request.value; attempt++) {
         await run(['display', id, 'set', name, String(request.value)]);
         current = await readUntil('get', value => value === request.value);
       }
-      const featureLabel = request.feature === 'volume' ? 'Volume' : (request.feature === 'brightness' ? 'Brightness' : (request.feature === 'contrast' ? 'Contrast' : 'Input'));
-      if (isContinuous && current > maximum) throw new Error(`${featureLabel} was sent but readback is invalid`);
+      const featureLabel = request.feature === 'volume' ? 'Volume' : (request.feature === 'brightness' ? 'Brightness' : 'Contrast');
+      if (current > maximum) throw new Error(`${featureLabel} was sent but readback is invalid`);
     }
     return { current, maximum, requested: request.operation === 'set' ? request.value : null };
   };

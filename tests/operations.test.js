@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { parseRequest, INPUT_MAP, POWER_MAP } = require('../src/operations');
+const { parseRequest } = require('../src/operations');
 
 test('accepts only valid volume operations', () => {
   assert.deepEqual(parseRequest({ operation: 'read' }), { feature: 'volume', operation: 'read' });
@@ -33,8 +33,6 @@ test('accepts input reads and port switching', () => {
   assert.deepEqual(parseRequest({ feature: 'input', operation: 'read' }), { feature: 'input', operation: 'read' });
   assert.deepEqual(parseRequest({ feature: 'input', operation: 'set', value: 15 }), { feature: 'input', operation: 'set', value: 15 });
   assert.deepEqual(parseRequest({ feature: 'input', operation: 'set', value: 18 }), { feature: 'input', operation: 'set', value: 18 });
-  assert.equal(INPUT_MAP[15], 'DisplayPort 1');
-  assert.equal(INPUT_MAP[18], 'HDMI 2 / USB-C');
   assert.throws(() => parseRequest({ feature: 'input', operation: 'set', value: 0 }), /Invalid input/);
   assert.throws(() => parseRequest({ feature: 'input', operation: 'mute' }), /Only volume/);
 });
@@ -45,8 +43,6 @@ test('accepts power reads and standby/on commands', () => {
   assert.deepEqual(parseRequest({ feature: 'power', operation: 'set', value: 4 }), { feature: 'power', operation: 'set', value: 4 });
   assert.deepEqual(parseRequest({ feature: 'power', operation: 'set', value: 'standby' }), { feature: 'power', operation: 'set', value: 4 });
   assert.deepEqual(parseRequest({ feature: 'power', operation: 'set', value: 'on' }), { feature: 'power', operation: 'set', value: 1 });
-  assert.equal(POWER_MAP[1], 'On');
-  assert.equal(POWER_MAP[4], 'Standby');
   assert.throws(() => parseRequest({ feature: 'power', operation: 'set', value: 2 }), /Invalid power/);
   assert.throws(() => parseRequest({ feature: 'power', operation: 'mute' }), /Only volume/);
 });
