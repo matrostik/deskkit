@@ -3,12 +3,12 @@ const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, nativeTheme, globa
 const { execFile } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
-const { parseRequest } = require('./operations');
+const { FEATURES } = require('./operations');
 const { createMacBackend } = require('./macos');
-const { stepVolume, acceptMediaKey } = require('./volume');
+const { createWindowsBackend } = require('./windows');
+const { createMonitorController } = require('./monitor-controller');
 const { createOsAudioSync } = require('./sync');
 const { createSettingsStore, DEFAULT_SHORTCUTS } = require('./settings');
-const { sanitizeErrorMessage } = require('./errors');
 
 const APP_NAME = 'Monitron';
 if (process.platform === 'win32') {
@@ -18,49 +18,26 @@ if (process.platform === 'win32') {
 const SMOKE_TEST = process.argv.includes('--smoke-test');
 const WINDOW_BACKGROUND = { dark: '#15171a', light: '#eceef1' };
 
-let queue = Promise.resolve();
 let tray;
 let window;
 let quitting = false;
 let osSync;
 let settingsStore;
-let lastKnownMonitorVolume = null;
-let lastKnownMonitorMuted = null;
-let syncDebounceTimer = null;
 let registeredKeys = [];
 
-function request(raw) {
-  const operation = parseRequest(raw);
+function createBackend() {
+  if (process.platform === 'win32') return createWindowsBackend();
   if (process.platform === 'darwin') {
     const binary = path.join(__dirname, '..', 'vendor', 'm1ddc', 'm1ddc');
-    const runMac = args => new Promise((resolve, reject) => execFile(binary, args, { timeout: 8000 }, (err, stdout, stderr) => err ? reject(new Error(stderr.trim() || stdout.trim() || 'Build the macOS helper with npm run build:mac')) : resolve(stdout)));
-    const run = () => createMacBackend(runMac)(operation);
-    const next = queue.then(run, run);
-    queue = next.catch(() => {});
-    return next;
+    return createMacBackend(args => new Promise((resolve, reject) => execFile(binary, args, { timeout: 8000 }, (err, stdout, stderr) => err ? reject(new Error(stderr.trim() || stdout.trim() || 'Build the macOS helper with npm run build:mac')) : resolve(stdout))));
   }
-  if (process.platform !== 'win32') return Promise.reject(new Error('Unsupported operating system.'));
-  const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, '..', 'scripts', 'windows-volume.ps1'), '-Operation', operation.operation, '-Feature', operation.feature];
-  if (operation.operation === 'set') args.push('-Percent', String(operation.value));
-  const run = () => new Promise((resolve, reject) => execFile('powershell.exe', args, { timeout: 8000, windowsHide: true }, (err, stdout, stderr) => {
-    if (err) {
-      const rawMessage = stderr.trim() || err.message;
-      console.error(`Windows DDC/CI ${operation.feature} ${operation.operation} failed:`, rawMessage);
-      const message = !stderr.trim() && err.killed
-        ? 'Monitor did not respond in time.'
-        : sanitizeErrorMessage(rawMessage);
-      return reject(new Error(message));
-    }
-    try {
-      resolve(JSON.parse(stdout.trim()));
-    } catch {
-      reject(new Error('Invalid monitor response'));
-    }
-  }));
-  const next = queue.then(run, run);
-  queue = next.catch(() => {});
-  return next;
+  return async () => { throw new Error('Unsupported operating system.'); };
 }
+
+const monitor = createMonitorController({
+  backend: createBackend(),
+  onChange: (feature, result) => sendToWindow(`${feature}-changed`, result)
+});
 
 function sendToWindow(channel, payload) {
   if (window && !window.isDestroyed()) window.webContents.send(channel, payload);
@@ -158,6 +135,14 @@ function tryRegister(key, callback) {
   }
 }
 
+// Presses merged into one burst reject with the same error object, so show each error only once.
+const reportedErrors = new WeakSet();
+function reportShortcutError(error) {
+  if (error.discarded || reportedErrors.has(error)) return;
+  reportedErrors.add(error);
+  dialog.showErrorBox(APP_NAME, error.message);
+}
+
 function registerShortcuts() {
   unregisterShortcuts();
   const shortcuts = getActiveShortcuts();
@@ -166,17 +151,9 @@ function registerShortcuts() {
     const registered = tryRegister(key, async () => {
       try {
         const step = direction * settingsStore.get()[setting];
-        const reading = await request({ feature, operation: 'read' });
-        const result = await request({ feature, operation: 'set', value: stepVolume(reading.current, step) });
-        if (feature === 'brightness') {
-          sendToWindow('brightness-changed', result);
-          return;
-        }
-        lastKnownMonitorVolume = result.current;
-        if (osSync) osSync.setOsVolume(result.current);
-        sendToWindow('volume-changed', result);
+        await monitor.step(feature, step);
       } catch (error) {
-        dialog.showErrorBox(APP_NAME, error.message);
+        reportShortcutError(error);
       }
     });
     if (registered) newlyRegistered.push(key);
@@ -197,38 +174,10 @@ function registerShortcuts() {
 // OS audio sync: keeps the monitor volume aligned with the OS volume
 // ---------------------------------------------------------------------------
 
-const MEDIA_KEY_QUIET_MS = 120;
-let mediaKeyState = { at: Number.NEGATIVE_INFINITY, direction: 0 };
-let mediaKeyWrite = null;
-let pendingMediaDirection = null;
-
 function applyMediaKey(direction) {
-  const decision = acceptMediaKey(mediaKeyState, direction, Date.now(), MEDIA_KEY_QUIET_MS);
-  mediaKeyState = { at: decision.at, direction: decision.direction };
-  if (!decision.accept) return;
-  pendingMediaDirection = direction;
-  if (mediaKeyWrite) return;
-  const write = async () => {
-    while (pendingMediaDirection !== null) {
-      const directionNow = pendingMediaDirection;
-      pendingMediaDirection = null;
-      const step = directionNow * settingsStore.get().shortcutVolumeStep;
-      if (!Number.isInteger(lastKnownMonitorVolume)) {
-        const reading = await request({ operation: 'read' });
-        lastKnownMonitorVolume = reading.current;
-      }
-      const target = stepVolume(lastKnownMonitorVolume, step);
-      const result = await request({ operation: 'set', value: target });
-      lastKnownMonitorVolume = result.current;
-      sendToWindow('volume-changed', result);
-    }
-  };
-  mediaKeyWrite = write()
-    .catch(err => {
-      console.error('Keyboard volume sync failed:', err.message);
-      pendingMediaDirection = null;
-    })
-    .finally(() => { mediaKeyWrite = null; });
+  monitor.mediaKey(direction, settingsStore.get().shortcutVolumeStep).catch(error => {
+    if (!error.discarded) console.error('Keyboard volume key failed:', error.message);
+  });
 }
 
 function startOsSync() {
@@ -245,50 +194,13 @@ function startOsSync() {
         if (response === 0) shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility');
       }).catch(err => console.error('Could not show the accessibility prompt:', err.message));
     },
-    onVolumeChange: async (osVolume, osMuted, isInitial) => {
-      // On start, align the monitor with the current OS volume.
-      if (isInitial) {
-        try {
-          const result = await request({ operation: 'set', value: osVolume });
-          lastKnownMonitorVolume = result.current;
-          if (osMuted) {
-            await request({ operation: 'mute' });
-            lastKnownMonitorMuted = true;
-          }
-          sendToWindow('volume-changed', { current: result.current, muted: osMuted });
-        } catch (err) {
-          console.error('Initial OS-to-monitor volume sync failed:', err.message);
-        }
-        return;
-      }
-
-      if (lastKnownMonitorVolume === osVolume && lastKnownMonitorMuted === osMuted) return;
-
-      clearTimeout(syncDebounceTimer);
-      syncDebounceTimer = setTimeout(async () => {
-        try {
-          let lastResult = null;
-          if (lastKnownMonitorVolume !== osVolume) {
-            lastResult = await request({ operation: 'set', value: osVolume });
-            lastKnownMonitorVolume = lastResult.current;
-          }
-          if (lastKnownMonitorMuted !== osMuted) {
-            lastResult = await request({ operation: osMuted ? 'mute' : 'unmute' });
-            lastKnownMonitorMuted = lastResult.muted;
-          }
-          if (lastResult) sendToWindow('volume-changed', lastResult);
-        } catch (err) {
-          console.error('OS volume sync update failed:', err.message);
-        }
-      }, 120);
-    }
+    onVolumeChange: monitor.osVolumeChanged
   });
+  monitor.attachOsAudio(osSync);
 }
 
 function stopOsSync() {
-  clearTimeout(syncDebounceTimer);
-  mediaKeyState = { at: Number.NEGATIVE_INFINITY, direction: 0 };
-  pendingMediaDirection = null;
+  monitor.detachOsAudio();
   if (osSync) osSync.stop();
   osSync = null;
 }
@@ -450,25 +362,9 @@ function start() {
   const settings = initSettings();
 
   // Each channel pins its feature so the renderer cannot address the other one by mistake.
-  ipcMain.handle('volume', async (_event, operation) => {
-    const result = await request({ ...operation, feature: 'volume' });
-    if (operation.operation === 'set' && Number.isInteger(result.current)) {
-      lastKnownMonitorVolume = result.current;
-      if (osSync) osSync.setOsVolume(result.current);
-    } else if ((operation.operation === 'mute' || operation.operation === 'unmute') && typeof result.muted === 'boolean') {
-      lastKnownMonitorMuted = result.muted;
-      if (osSync) osSync.setOsMute(result.muted);
-    } else if (operation.operation === 'read') {
-      lastKnownMonitorVolume = result.current;
-      lastKnownMonitorMuted = result.muted;
-    }
-    return result;
-  });
-
-  ipcMain.handle('brightness', (_event, operation) => request({ ...operation, feature: 'brightness' }));
-  ipcMain.handle('contrast', (_event, operation) => request({ ...operation, feature: 'contrast' }));
-  ipcMain.handle('input', (_event, operation) => request({ ...operation, feature: 'input' }));
-  ipcMain.handle('power', (_event, operation) => request({ ...operation, feature: 'power' }));
+  for (const feature of FEATURES) {
+    ipcMain.handle(feature, (_event, operation) => monitor.request({ ...operation, feature }));
+  }
 
   ipcMain.handle('settings-get', () => ({
     settings: settingsStore.get(),
@@ -539,7 +435,7 @@ function start() {
   if (SMOKE_TEST) {
     window.webContents.once('did-finish-load', async () => {
       try {
-        const result = await request({ operation: 'read' });
+        const result = await monitor.request({ operation: 'read' });
         if (!Number.isInteger(result.current)) throw new Error('Invalid volume result');
         console.log('Electron smoke test passed; monitor volume:', result.current);
         app.exit(0);

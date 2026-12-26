@@ -24,16 +24,14 @@ function loadShortcuts() {
       } },
     dialog: { showErrorBox: (_title, message) => errors.push(message) }
   };
-  const childProcess = { execFile(_file, args, _options, callback) {
-    if (failRead) return callback(new Error('Monitor unavailable'), '', '');
-    features.push(args[args.indexOf('-Feature') + 1]);
-    const percentIndex = args.indexOf('-Percent');
-    const current = percentIndex === -1 ? 50 : Number(args[percentIndex + 1]);
-    if (percentIndex !== -1) writes.push(current);
-    callback(null, JSON.stringify({ current }), '');
-  } };
+  const backend = async ({ feature, operation, value }) => {
+    if (failRead) throw new Error('Monitor unavailable');
+    features.push(feature);
+    if (operation === 'set') writes.push(value);
+    return { current: operation === 'set' ? value : 50 };
+  };
   const context = vm.createContext({
-    require: name => name === 'electron' ? electron : name === 'node:child_process' ? childProcess
+    require: name => name === 'electron' ? electron : name === './windows' ? { createWindowsBackend: () => backend }
       : name.startsWith('.') ? require(path.join('../src', name)) : require(name),
     process: { platform: 'win32', argv: [] }, __dirname: path.resolve('src'), console,
     store: {
@@ -141,4 +139,12 @@ test('enabling shortcuts with a malformed saved binding leaves them disabled', (
   const outcome = ui.updateSettings({ shortcutsEnabled: true });
   assert.match(outcome.error, /shortcut/i);
   assert.equal(outcome.settings.shortcutsEnabled, false);
+});
+
+test('a failed burst of shortcut presses shows one error', async () => {
+  const ui = loadShortcuts();
+  ui.fail();
+  const press = ui.callbacks.get('CommandOrControl+Alt+Up');
+  await Promise.all([press(), press(), press()]);
+  assert.deepEqual(ui.errors, ['Monitor unavailable']);
 });

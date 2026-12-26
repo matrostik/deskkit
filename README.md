@@ -81,7 +81,7 @@ Open Settings with the gear button in the title bar (or **Settings…** in the t
    - **Monitor Ports**: Toggle which input ports (DisplayPort 1, DisplayPort 2, HDMI 1, USB-C) appear as chips in the main view, and assign custom alias names (up to 24 characters).
 
 3. **Shortcuts**:
-   - **Shortcuts Master**: Enable/disable global hotkeys and OS volume synchronization.
+   - **Shortcuts Master**: Enable/disable global hotkeys and OS volume synchronization. When synchronization starts, the lower of the two volumes is used, so it never gets louder.
    - **Key Bindings**: Customizable Electron accelerators for Volume Up, Volume Down, Brightness Up, and Brightness Down. Adding `Shift` automatically triggers the configured fine step size.
 
 4. **About**:
@@ -145,12 +145,14 @@ npm run dist:mac
 │   ├── controller.js     # State and action dispatching
 │   ├── macos.js          # macOS m1ddc bridge & display matching
 │   ├── main.js           # Electron main process & tray lifecycle
+│   ├── monitor-controller.js # Command queue, volume policy and system volume sync
 │   ├── operations.js     # Volume normalization and command validation
 │   ├── preload.js        # IPC context bridge
 │   ├── renderer.js       # UI rendering and event handlers
 │   ├── settings.js       # Settings persistence and validation
 │   ├── style.css         # UI stylesheet
-│   └── volume.js         # Volume calculations and clamping
+│   ├── volume.js         # Volume calculations and clamping
+│   └── windows.js        # Windows DDC/CI helper bridge
 ├── tests/                # Unit test suite
 └── vendor/
     └── m1ddc/            # m1ddc DDC/CI utility source for Apple Silicon
