@@ -7,6 +7,7 @@ const { createMonitorBackend } = require('./backend');
 const { createMonitorController } = require('./monitor-controller');
 const { createOsAudioSync } = require('./sync');
 const { createShortcuts } = require('./shortcuts');
+const { createWinKeyLock } = require('./win-key-lock');
 const { createSettingsStore, migrateLegacySettings, validatePatch } = require('./settings');
 
 const APP_NAME = 'DeskKit';
@@ -146,6 +147,24 @@ function stopOsSync() {
 }
 
 // ---------------------------------------------------------------------------
+// Windows key lock
+// ---------------------------------------------------------------------------
+
+const winKeyLock = createWinKeyLock({
+  onChange: status => sendToWindow('win-key-lock-changed', status)
+});
+
+const WIN_KEY_LOCK_SETTINGS = ['winKeyLockEnabled', 'winKeyLockKeys', 'winKeyLockWhen'];
+
+function applyWinKeyLock(settings) {
+  winKeyLock.apply({
+    enabled: settings.winKeyLockEnabled,
+    keys: settings.winKeyLockKeys,
+    when: settings.winKeyLockWhen
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Settings
 // ---------------------------------------------------------------------------
 
@@ -174,6 +193,8 @@ function applySettings(previous, next) {
     if (next.syncOsVolume) startOsSync();
     else stopOsSync();
   }
+
+  if (WIN_KEY_LOCK_SETTINGS.some(key => previous[key] !== next[key])) applyWinKeyLock(next);
 
   const settings = Object.keys(corrections).length ? settingsStore.update(corrections) : next;
   return { settings, error: errors.join(' ') || null };
@@ -229,6 +250,7 @@ function initSettings() {
     if (settings.shortcutsEnabled) shortcuts.enable(settings.shortcuts);
     if (shortcuts.notice()) console.error(shortcuts.notice());
     if (settings.syncOsVolume) startOsSync();
+    applyWinKeyLock(settings);
   }
   return settings;
 }
@@ -270,6 +292,12 @@ function buildTrayMenu() {
       checked: settings.syncOsVolume,
       click: item => changeSettingFromTray({ syncOsVolume: item.checked })
     },
+    ...(winKeyLock.supported ? [{
+      label: 'Windows key lock',
+      type: 'checkbox',
+      checked: settings.winKeyLockEnabled,
+      click: item => changeSettingFromTray({ winKeyLockEnabled: item.checked })
+    }] : []),
     {
       label: 'Appearance',
       submenu: [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']].map(([value, label]) => ({
@@ -329,7 +357,8 @@ function registerAppHandlers() {
   ipcMain.handle('settings-get', () => ({
     settings: settingsStore.get(),
     shortcutNotice: shortcuts.notice(),
-    capabilities: { launchAtLogin: loginItemSupported(), ...backend.capabilities }
+    winKeyLock: winKeyLock.status(),
+    capabilities: { launchAtLogin: loginItemSupported(), winKeyLock: winKeyLock.supported, ...backend.capabilities }
   }));
   ipcMain.handle('settings-set', (_event, patch) => updateSettings(patch));
 
@@ -342,7 +371,7 @@ function registerAppHandlers() {
     platform: process.platform,
     arch: process.arch,
     backend: backend.name,
-    capabilities: { ...backend.capabilities },
+    capabilities: { winKeyLock: winKeyLock.supported, ...backend.capabilities },
     targetDisplay: 'LG UltraWide 49WQ95C',
     repository: APP_REPOSITORY,
     userDataPath: app.getPath('userData')
@@ -436,5 +465,6 @@ app.on('before-quit', () => { quitting = true; });
 app.on('window-all-closed', () => app.quit());
 app.on('will-quit', () => {
   stopOsSync();
+  winKeyLock.stop();
   globalShortcut.unregisterAll();
 });

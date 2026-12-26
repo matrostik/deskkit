@@ -213,6 +213,29 @@ button, input {
   color: var(--accent);
 }
 
+/* Windows key lock: tinted while on, with a dot while a key is actually blocked */
+
+.win-key-lock-btn { position: relative; }
+
+.win-key-lock-btn[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.win-key-lock-dot {
+  display: none;
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.win-key-lock-btn[data-state="blocking"] .win-key-lock-dot { display: block; }
+.win-key-lock-btn[data-state="error"] .win-key-lock-dot { display: block; background: var(--status-warn); }
+
 .spinning { animation: spin 0.75s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
@@ -777,7 +800,7 @@ kbd {
 
 .settings-tabs {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-auto-flow: column;
   padding: 8px 18px;
   border-bottom: 1px solid var(--hairline);
   gap: 4px;
@@ -838,6 +861,10 @@ kbd {
   border-radius: 8px;
   padding: 3px;
   gap: 3px;
+}
+
+.segmented-2 {
+  grid-template-columns: repeat(2, 1fr);
 }
 
 .segmented-4 {

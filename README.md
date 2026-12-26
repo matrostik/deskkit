@@ -15,6 +15,7 @@ Repository: [https://github.com/matrostik/deskkit](https://github.com/matrostik/
   - **Windows**: Bidirectional sync via `scripts/windows-audio-listener.ps1`.
   - **macOS**: Polls macOS output volume; when the HDMI output has no system volume control, falls back to the compiled `scripts/mac-media-keys` Swift helper to listen for keyboard volume keys (requires Accessibility permission).
 - **Customizable Global Shortcuts**: Configure Electron accelerators for Volume Up/Down and Brightness Up/Down. `+Shift` fine-step variants are registered automatically unless another binding already claims that combo. Invalid, duplicate, or taken shortcuts are refused or reported in Settings without breaking working bindings, and active shortcuts are shown live in the footer.
+- **Windows Key Lock** (Windows): Blocks the left, right, or both Windows keys while you play, either only while a full-screen app is in front or for as long as the lock is on. Toggle it from the titlebar or tray. It is off by default, and quitting DeskKit always unblocks the keys.
 - **Platform Capability Detection**: Features unavailable on the current OS (such as hardware mute and standby/power on macOS `m1ddc`) are automatically disabled with an explanation.
 - **Titlebar Quick Actions & Themes**: Toggle Light/Dark mode or re-read all monitor levels right from the titlebar. Supports **System**, **Light**, and **Dark** themes.
 - **System Tray & Single-Instance Lifecycle**: Closing the window hides DeskKit to the tray. Right-click the tray icon to open the window, jump to Settings, toggle global shortcuts or system-volume sync, switch appearance, or quit. A single-instance lock prevents duplicate windows, and *Launch at login* stays aligned with the OS setting as source of truth.
@@ -34,6 +35,7 @@ Repository: [https://github.com/matrostik/deskkit](https://github.com/matrostik/
 | Standby / Power (`VCP 0xD6`) | Yes | No |
 | System volume sync | Yes (`windows-audio-listener.ps1`) | Yes (volume polling + `mac-media-keys` fallback) |
 | Global shortcuts | Yes | Yes |
+| Windows key lock | Yes | No |
 | Launch at login | Yes | Yes |
 
 ## Prerequisites
@@ -103,7 +105,13 @@ Open Settings from the gear icon in the title bar or **Settings…** in the tray
    - **Global hotkeys**: Toggle *Enable global shortcuts* (off by default) and *Sync with system volume* (on by default).
    - **Key bindings**: Customize Electron accelerators for Volume Up (`CommandOrControl+Alt+Up`), Volume Down (`CommandOrControl+Alt+Down`), Brightness Up (`CommandOrControl+Alt+Right`), and Brightness Down (`CommandOrControl+Alt+Left`). Adding `Shift` automatically binds the fine-step version unless already claimed by another shortcut.
 
-4. **About**:
+4. **Gaming** (Windows):
+   - **Block the Windows key**: Turns the lock on or off (off by default) and shows whether a key is blocked right now.
+   - **Keys to block**: `Left` (default), `Right`, or `Both`.
+   - **When to block**: `Full-screen apps` (default) or `Always`. Full-screen video also counts as a full-screen app. For windowed games, use `Always`.
+   - The lock may not work while an app running as administrator is in front, unless DeskKit also runs as administrator. Some anti-cheat systems may object to keyboard hooks, so check your game's rules.
+
+5. **About**:
    - Shows DeskKit version, target display, DDC/CI VCP protocol codes, active platform backend, supported hardware features, runtime (`Electron` / `Node`), and repository URL.
    - Quick actions to open the local config folder and copy full diagnostic details to the clipboard.
 
@@ -165,6 +173,7 @@ npm run dist:mac
 │   ├── mac-media-keys.swift    # macOS keyboard volume key listener (CGEvent tap)
 │   ├── probe-volume.ps1        # Read-only Windows DDC/CI probe script
 │   ├── windows-audio-listener.ps1 # Windows system volume/mute sync listener
+│   ├── windows-key-lock.ps1    # Windows key blocking helper (low-level keyboard hook)
 │   └── windows-volume.ps1      # Windows DDC/CI monitor control script (dxva2.dll)
 ├── src/                        # Electron application source
 │   ├── backend.js              # Unified platform backend interface & capability checks
@@ -175,6 +184,7 @@ npm run dist:mac
 │   ├── main.js                 # Electron main process, tray, IPC & legacy settings migration
 │   ├── monitor-controller.js   # Command serialization, burst handling & volume sync policy
 │   ├── operations.js           # Feature/operation definitions and request validation
+│   ├── powershell.js           # Absolute path of Windows PowerShell
 │   ├── preload.js              # IPC context bridge
 │   ├── renderer.js             # UI wiring, settings persistence, footer hints & About view
 │   ├── settings.js             # Settings defaults, normalization, validation & migration
@@ -183,6 +193,7 @@ npm run dist:mac
 │   ├── style.css               # Tactile instrument light/dark theme stylesheet
 │   ├── sync.js                 # OS audio sync & macOS media key integration
 │   ├── volume.js               # Level/volume calculations and clamping
+│   ├── win-key-lock.js         # Windows key lock helper lifecycle & status
 │   └── windows.js              # Windows PowerShell DDC/CI helper bridge
 ├── tests/                      # Automated unit & integration tests (node:test)
 └── vendor/

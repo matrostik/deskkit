@@ -105,6 +105,30 @@ async function loadRenderer({ brightnessError = null, contrastError = null, inpu
   };
 }
 
+test('titlebar button toggles the Windows key lock and shows its live state', async () => {
+  const ui = await loadRenderer({ capabilities: { winKeyLock: true } });
+  const button = ui.get('#win-key-lock-toggle');
+  assert.equal(button.hidden, false);
+  assert.equal(button.attributes['aria-pressed'], 'false');
+  await button.listeners.click();
+  assert.deepEqual(ui.settingPatches, [{ winKeyLockEnabled: true }]);
+  assert.equal(button.attributes['aria-pressed'], 'true');
+
+  ui.push('win-key-lock-changed', { state: 'armed', error: null });
+  assert.equal(ui.get('#win-key-lock-status').textContent, 'Left Windows key: waiting for a full-screen app');
+  ui.push('win-key-lock-changed', { state: 'blocking', error: null });
+  assert.equal(button.dataset.state, 'blocking');
+  assert.equal(button.title, 'Windows key lock: Left Windows key blocked now');
+  ui.push('win-key-lock-changed', { state: 'error', error: 'It broke' });
+  assert.equal(ui.get('#win-key-lock-status').textContent, 'It broke');
+});
+
+test('Windows key lock controls are hidden where it is not supported', async () => {
+  const ui = await loadRenderer();
+  assert.equal(ui.get('#win-key-lock-toggle').hidden, true);
+  assert.equal(ui.get('#settings-tab-gaming').hidden, true);
+});
+
 test('renderer applies configured fine and large steps to buttons, arrows and wheel', async () => {
   const ui = await loadRenderer();
   assert.deepEqual(ui.buttons.map(button => button.textContent), ['−9', '−3', '+3', '+9']);

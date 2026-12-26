@@ -51,3 +51,7 @@ _Avoid_: Initial sync, restore
 **Input switch**:
 Changing which connected computer the **Monitor** shows, after which that computer may control it.
 _Avoid_: Port change, KVM switch
+
+**Windows key lock**:
+Stopping the chosen Windows keys from reaching the computer. While on it is either armed (waiting for a full-screen app) or blocking.
+_Avoid_: Game mode, Win lock

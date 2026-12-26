@@ -30,6 +30,7 @@ function loadShortcuts() {
   const writes = [];
   const features = [];
   const errors = [];
+  const lockConfigs = [];
   const store = createFakeStore({ ...DEFAULTS, shortcutVolumeStep: 7, volumeStep: 3, shortcutBrightnessStep: 10, brightnessStep: 4 });
   let failRead = false;
   let trayMenu;
@@ -54,6 +55,7 @@ function loadShortcuts() {
   };
   const context = vm.createContext({
     require: name => name === 'electron' ? electron : name === './backend' ? { createMonitorBackend: () => ({ capabilities: {}, execute: backend }) }
+      : name === './win-key-lock' ? { createWinKeyLock: () => ({ supported: true, apply: config => lockConfigs.push(config) }) }
       : name.startsWith('.') ? require(path.join('../src', name)) : require(name),
     process: { platform: 'win32', argv: [] }, __dirname: path.resolve('src'), console,
     store
@@ -61,7 +63,7 @@ function loadShortcuts() {
   vm.runInContext(fs.readFileSync(require.resolve('../src/main'), 'utf8'), context);
   vm.runInContext('settingsStore = store; shortcuts.enable(store.get().shortcuts);', context);
   return {
-    callbacks, writes, features, errors,
+    callbacks, writes, features, errors, lockConfigs,
     saved: store.saved, failSave: store.failSave, update: store.preset,
     register: () => vm.runInContext('shortcuts.enable(settingsStore.get().shortcuts);', context),
     settings: store.get,
@@ -185,4 +187,16 @@ test('a tray change is saved', () => {
   assert.equal(ui.clickTray('Global shortcuts'), true);
   assert.deepEqual(ui.saved, [{ shortcutsEnabled: true }]);
   assert.deepEqual(ui.errors, []);
+});
+
+test('the tray turns the Windows key lock on, and unrelated settings leave it alone', () => {
+  const ui = loadShortcuts();
+  assert.equal(ui.clickTray('Windows key lock'), true);
+  assert.deepEqual(ui.saved, [{ winKeyLockEnabled: true }]);
+  ui.updateSettings({ volumeStep: 4 });
+  ui.updateSettings({ winKeyLockKeys: 'both' });
+  assert.deepEqual(ui.lockConfigs.map(config => ({ ...config })), [
+    { enabled: true, keys: 'left', when: 'fullscreen' },
+    { enabled: true, keys: 'both', when: 'fullscreen' }
+  ]);
 });
