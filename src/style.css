@@ -208,11 +208,6 @@ button, input {
   cursor: default;
 }
 
-.titlebar-btn[aria-expanded="true"] {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
 /* Windows key lock: tinted while on, with a dot while a key is actually blocked */
 
 .win-key-lock-btn { position: relative; }
@@ -240,18 +235,74 @@ button, input {
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* ==========================================================================
+   Side rail (Monitor / Gaming / Settings)
+   ========================================================================== */
+
+.shell {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+/* The window width in main.js allows for this rail. */
+.rail {
+  width: 60px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 5px;
+  background: var(--surface-panel);
+  border-right: 1px solid var(--hairline);
+}
+
+.rail-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 0 6px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.rail-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.rail-btn[aria-current="page"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.rail-end { margin-top: auto; }
+
+/* ==========================================================================
    Views container
    ========================================================================== */
 
 .views {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
 }
 
+.views > .notice {
+  flex-shrink: 0;
+  margin-bottom: 10px;
+}
+
 .view {
-  height: 100%;
+  flex: 1;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -264,7 +315,7 @@ button, input {
 .device-strip {
   padding: 12px 18px 10px;
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 10px;
   border-bottom: 1px solid var(--hairline);
@@ -280,6 +331,22 @@ button, input {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Status, refresh and monitor settings: everything here is about the monitor, not the app */
+.device-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  margin: -4px -8px -4px 0;
+}
+
+.device-tools .status-badge { margin-right: 6px; }
+
+.device-tools .titlebar-btn {
+  width: 28px;
+  height: 28px;
 }
 
 .status-badge {
