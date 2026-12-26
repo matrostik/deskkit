@@ -225,7 +225,7 @@ async function toggleMute() {
     } finally {
       muting = false;
     }
-  }, next ? 'Muting…' : 'Unmuting…');
+  }, { busyText: next ? 'Muting…' : 'Unmuting…', action: next ? 'mute' : 'unmute' });
 }
 
 muteButton.addEventListener('click', toggleMute);

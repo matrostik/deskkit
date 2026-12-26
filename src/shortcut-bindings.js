@@ -15,10 +15,13 @@ const MODIFIER_LABELS = Object.freeze({
   other: Object.freeze({ command: 'Cmd', control: 'Ctrl', alt: 'Alt', shift: 'Shift' })
 });
 
+// Own entries only: a mistyped key such as "constructor" must not find an inherited property.
+const lookUp = (table, key, fallback) => (Object.hasOwn(table, key) ? table[key] : fallback);
+
 function parseAccelerator(accelerator, isMac) {
   const parts = accelerator.split('+').map(part => {
     const name = part.trim().toLowerCase();
-    const known = KEY_ALIASES[name] || name;
+    const known = lookUp(KEY_ALIASES, name, name);
     return known === 'commandorcontrol' ? (isMac ? 'command' : 'control') : known;
   });
   return { modifiers: parts.slice(0, -1), key: parts.at(-1) };
@@ -53,11 +56,11 @@ function expandBindings(bindings, isMac) {
 
 function modifierLabels(modifiers, isMac) {
   const labels = isMac ? MODIFIER_LABELS.mac : MODIFIER_LABELS.other;
-  return modifiers.map(modifier => labels[modifier] || modifier);
+  return modifiers.map(modifier => lookUp(labels, modifier, modifier));
 }
 
 function keyLabel(key) {
-  return KEY_LABELS[key] || key.charAt(0).toUpperCase() + key.slice(1);
+  return lookUp(KEY_LABELS, key, key.charAt(0).toUpperCase() + key.slice(1));
 }
 
 // "Ctrl+Alt+↑" for notices and hints.

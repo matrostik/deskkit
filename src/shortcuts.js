@@ -1,6 +1,22 @@
 'use strict';
 const { SHORTCUT_ACTIONS, acceleratorId, expandBindings, formatAccelerator } = require('./shortcut-bindings');
 
+// The other action already using the same keys, or undefined.
+function findDuplicate(action, bindings, isMac) {
+  const id = acceleratorId(bindings[action], isMac);
+  return Object.keys(SHORTCUT_ACTIONS).find(other => other !== action && acceleratorId(bindings[other], isMac) === id);
+}
+
+// Names the shortcuts that are switched on but not working, or null.
+function formatUnavailable(unavailable, isMac) {
+  if (!unavailable.length) return null;
+  const names = unavailable.map(({ action, accelerator, fine, outcome }) => {
+    const keys = outcome === 'invalid' ? accelerator : formatAccelerator(accelerator, isMac);
+    return `${keys} (${SHORTCUT_ACTIONS[action].label.toLowerCase()}${fine ? ', fine step' : ''})`;
+  });
+  return `Not working because the shortcut is invalid or in use elsewhere: ${names.join(', ')}.`;
+}
+
 /**
  * The global shortcuts that are active right now.
  *
@@ -59,7 +75,7 @@ function createShortcuts({ registrar, isMac = process.platform === 'darwin', onP
     const accelerator = bindings[action];
     const { label } = SHORTCUT_ACTIONS[action];
     if (!isValid(accelerator)) return `${label}: "${accelerator}" is not a valid shortcut.`;
-    const other = Object.keys(SHORTCUT_ACTIONS).find(name => name !== action && idOf(bindings[name]) === idOf(accelerator));
+    const other = findDuplicate(action, bindings, isMac);
     return other ? `${label}: ${show(accelerator)} is already used for ${SHORTCUT_ACTIONS[other].label.toLowerCase()}.` : null;
   }
 
@@ -78,17 +94,7 @@ function createShortcuts({ registrar, isMac = process.platform === 'darwin', onP
     return `${SHORTCUT_ACTIONS[refused.action].label}: ${show(refused.accelerator)} is in use by another app or the system.`;
   }
 
-  // Names the shortcuts that are switched on but not working, or null.
-  function notice() {
-    if (!unavailable.length) return null;
-    const names = unavailable.map(({ action, accelerator, fine, outcome }) => {
-      const { label } = SHORTCUT_ACTIONS[action];
-      return `${outcome === 'invalid' ? accelerator : show(accelerator)} (${label.toLowerCase()}${fine ? ', fine step' : ''})`;
-    });
-    return `Not working because the shortcut is invalid or in use elsewhere: ${names.join(', ')}.`;
-  }
-
-  return { enable, disable, replace, notice };
+  return { enable, disable, replace, notice: () => formatUnavailable(unavailable, isMac) };
 }
 
 module.exports = { createShortcuts };

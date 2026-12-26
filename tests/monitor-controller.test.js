@@ -241,3 +241,34 @@ test('detaching sync cancels a waiting OS change and stops echoes', async t => {
   assert.deepEqual(m.log, ['volume read', 'volume=40']);
   assert.deepEqual(m.os, []);
 });
+
+test('system volume changes during alignment join it instead of starting another', async () => {
+  const m = setup({ volume: 30, manual: true });
+  m.controller.attachOsAudio(m.audio);
+  for (const volume of [80, 70, 60]) m.controller.osVolumeChanged(volume, false);
+  await m.release();
+  assert.deepEqual(m.log, ['volume read']);
+  assert.deepEqual(m.os, [30]);
+});
+
+test('alignment uses the newest system volume', async () => {
+  const m = setup({ volume: 50, manual: true });
+  m.controller.attachOsAudio(m.audio);
+  m.controller.osVolumeChanged(80, false);
+  m.controller.osVolumeChanged(20, false);
+  await m.release();
+  await m.release();
+  assert.equal(m.state.volume, 20);
+  assert.deepEqual(m.os, []);
+});
+
+test('a mute chosen in the window wins over an older system mute change', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const m = setup({ muted: false });
+  await m.attach(50, false);
+  m.controller.osVolumeChanged(60, true);
+  await m.controller.request({ operation: 'unmute' });
+  await tick();
+  assert.equal(m.state.muted, false);
+  assert.equal(m.log.includes('volume mute'), false);
+});

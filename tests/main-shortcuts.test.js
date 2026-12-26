@@ -5,15 +5,34 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { DEFAULTS } = require('../src/settings');
 
+// Stands in for the settings store. After failSave(), saving throws as it would on a full disk.
+function createFakeStore(initial) {
+  let settings = initial;
+  let failing = false;
+  const saved = [];
+  return {
+    saved,
+    failSave: () => { failing = true; },
+    get: () => settings,
+    // Change settings without going through the app.
+    preset: patch => { settings = { ...settings, ...patch }; },
+    update(patch) {
+      if (failing) throw new Error('Disk full');
+      saved.push({ ...patch });
+      settings = { ...settings, ...patch, shortcuts: { ...settings.shortcuts, ...patch.shortcuts } };
+      return settings;
+    }
+  };
+}
+
 function loadShortcuts() {
   const callbacks = new Map();
   const writes = [];
   const features = [];
   const errors = [];
-  let settings = { ...DEFAULTS, shortcutVolumeStep: 7, volumeStep: 3, shortcutBrightnessStep: 10, brightnessStep: 4 };
+  const store = createFakeStore({ ...DEFAULTS, shortcutVolumeStep: 7, volumeStep: 3, shortcutBrightnessStep: 10, brightnessStep: 4 });
   let failRead = false;
-  let failSave = false;
-  const saved = [];
+  let trayMenu;
   const electron = {
     app: { setAppUserModelId() {}, requestSingleInstanceLock: () => true,
       on() {}, whenReady: () => ({ then() {} }) },
@@ -24,6 +43,7 @@ function loadShortcuts() {
         callbacks.set(key, callback);
         return true;
       } },
+    Menu: { buildFromTemplate: template => template },
     dialog: { showErrorBox: (_title, message) => errors.push(message) }
   };
   const backend = async ({ feature, operation, value }) => {
@@ -36,24 +56,23 @@ function loadShortcuts() {
     require: name => name === 'electron' ? electron : name === './backend' ? { createMonitorBackend: () => ({ capabilities: {}, execute: backend }) }
       : name.startsWith('.') ? require(path.join('../src', name)) : require(name),
     process: { platform: 'win32', argv: [] }, __dirname: path.resolve('src'), console,
-    store: {
-      get: () => settings,
-      update: patch => {
-        if (failSave) throw new Error('Disk full');
-        saved.push({ ...patch });
-        settings = { ...settings, ...patch, shortcuts: { ...settings.shortcuts, ...patch.shortcuts } };
-        return settings;
-      }
-    }
+    store
   });
   vm.runInContext(fs.readFileSync(require.resolve('../src/main'), 'utf8'), context);
   vm.runInContext('settingsStore = store; shortcuts.enable(store.get().shortcuts);', context);
   return {
-    callbacks, writes, features, errors, saved,
-    failSave: () => { failSave = true; },
-    update: patch => { settings = { ...settings, ...patch }; },
+    callbacks, writes, features, errors,
+    saved: store.saved, failSave: store.failSave, update: store.preset,
     register: () => vm.runInContext('shortcuts.enable(settingsStore.get().shortcuts);', context),
-    settings: () => settings,
+    settings: store.get,
+    // Click a tray menu item the way Electron does, with the checkbox already toggled.
+    clickTray(label) {
+      context.fakeTray = { setContextMenu: menu => { trayMenu = menu; } };
+      vm.runInContext('tray = fakeTray; buildTrayMenu();', context);
+      const item = trayMenu.find(entry => entry.label === label);
+      item.click({ checked: !item.checked });
+      return trayMenu.find(entry => entry.label === label).checked;
+    },
     updateSettings: patch => {
       context.patch = patch;
       return vm.runInContext('updateSettings(patch)', context);
@@ -123,7 +142,7 @@ test('a refused shortcut is never saved and the previous one keeps working', asy
   ui.update({ shortcutsEnabled: true });
   const outcome = ui.updateSettings({ shortcuts: { volumeUp: 'bogus+key' } });
   assert.match(outcome.error, /Volume up: "bogus\+key" is not a valid shortcut/);
-  assert.deepEqual(ui.saved, [{}]);
+  assert.deepEqual(ui.saved, []);
   await ui.callbacks.get(DEFAULTS.shortcuts.volumeUp)();
   assert.deepEqual(ui.writes, [57]);
 });
@@ -152,4 +171,18 @@ test('a failed burst of shortcut presses shows one error', async () => {
   const press = ui.callbacks.get('CommandOrControl+Alt+Up');
   await Promise.all([press(), press(), press()]);
   assert.deepEqual(ui.errors, ['Monitor unavailable']);
+});
+
+test('a tray change that cannot be saved shows an error and puts the checkbox back', () => {
+  const ui = loadShortcuts();
+  ui.failSave();
+  assert.equal(ui.clickTray('Global shortcuts'), false);
+  assert.deepEqual(ui.errors, ['Could not save the setting.']);
+});
+
+test('a tray change is saved', () => {
+  const ui = loadShortcuts();
+  assert.equal(ui.clickTray('Global shortcuts'), true);
+  assert.deepEqual(ui.saved, [{ shortcutsEnabled: true }]);
+  assert.deepEqual(ui.errors, []);
 });

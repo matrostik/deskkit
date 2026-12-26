@@ -1,8 +1,7 @@
 'use strict';
-const { parseRequest } = require('./operations');
+const { parseRequest, LEVEL_FEATURES } = require('./operations');
 const { stepVolume, acceptMediaKey } = require('./volume');
 
-const LEVEL_FEATURES = Object.freeze(['volume', 'brightness', 'contrast']);
 const OS_DEBOUNCE_MS = 120;
 const MEDIA_KEY_QUIET_MS = 120;
 
@@ -36,6 +35,8 @@ function createMonitorController({ backend, onChange = () => {}, logError = cons
   let osAudio = null;
   let osState = { volume: null, muted: null };
   let osAligned = false;
+  let aligningAudio = null; // The audio whose alignment is under way.
+  let muteChoices = 0; // Counts mutes chosen in the window, which win over older system mute changes.
   let osPending = null;
   let osTimer = null;
 
@@ -117,7 +118,10 @@ function createMonitorController({ backend, onChange = () => {}, logError = cons
   }
 
   async function setMuted(muted, source) {
-    if (source !== 'os') flushOsChange();
+    if (source !== 'os') {
+      flushOsChange();
+      muteChoices += 1;
+    }
     const result = await send({ feature: 'volume', operation: muted ? 'mute' : 'unmute' }, { droppable: true });
     if (source !== 'os' && typeof result.muted === 'boolean') echoMuted(result.muted);
     if (source !== 'window') onChange('volume', result);
@@ -171,27 +175,40 @@ function createMonitorController({ backend, onChange = () => {}, logError = cons
   }
 
   async function followOs({ volume, muted }) {
+    const choices = muteChoices;
     if (known.volume !== volume || lanes.volume.running) await change('volume', { target: volume, source: 'os' });
     else if (known.muted === null) await send({ feature: 'volume', operation: 'read' });
-    const superseded = osState.muted !== muted;
+    const superseded = osState.muted !== muted || choices !== muteChoices;
     if (!superseded && known.muted !== null && known.muted !== muted) await setMuted(muted, 'os');
   }
 
-  // Starting sync must never make anything louder: the lower volume wins, and both mute if either is muted.
-  async function alignWithOs({ volume, muted }) {
+  // Changes that arrive during an alignment only update osState, which it reads when the monitor answers.
+  function startAlignment() {
+    if (aligningAudio === osAudio) return;
     const audio = osAudio;
+    aligningAudio = audio;
+    alignWithOs(audio).catch(reportSyncError).finally(() => {
+      if (aligningAudio === audio) aligningAudio = null;
+    });
+  }
+
+  // Starting sync must never make anything louder: the lower volume wins, and both mute if either is muted.
+  async function alignWithOs(audio) {
     const startedIn = epoch;
+    const choices = muteChoices;
     const reading = await send({ feature: 'volume', operation: 'read' });
     if (audio !== osAudio || startedIn !== epoch) return;
     osAligned = true;
+    const { volume, muted } = osState;
     // A change already under way will set the OS volume itself when it finishes.
     if (!lanes.volume.running) {
       const target = Math.min(volume, reading.current);
       if (reading.current !== target) await change('volume', { target, source: 'os' });
       if (audio !== osAudio) return;
-      if (volume !== target) echoVolume(target);
+      if (volume !== target && osState.volume === volume) echoVolume(target);
     }
-    if (typeof reading.muted !== 'boolean' || reading.muted === muted) return;
+    const superseded = osState.muted !== muted || choices !== muteChoices;
+    if (superseded || typeof reading.muted !== 'boolean' || reading.muted === muted) return;
     if (reading.muted) echoMuted(true);
     else await setMuted(true, 'os');
   }
@@ -203,7 +220,7 @@ function createMonitorController({ backend, onChange = () => {}, logError = cons
     osState = { volume, muted };
     clearTimeout(osTimer);
     if (!osAligned) {
-      alignWithOs({ volume, muted }).catch(reportSyncError);
+      startAlignment();
       return;
     }
     osPending = { volume, muted };

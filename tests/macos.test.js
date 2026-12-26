@@ -89,3 +89,11 @@ test("contrast uses the m1ddc contrast feature", async () => {
   assert.ok(monitor.calls.some(args => args.join(" ") === "display 12345678-1234-1234-1234-123456789ABC set contrast 65"));
   assert.ok(!monitor.calls.some(args => args.includes("volume")));
 });
+
+test('the adapter itself refuses mute and power without running the helper', async () => {
+  const calls = [];
+  const backend = createMacBackend(async args => { calls.push(args); return ''; });
+  await assert.rejects(backend({ operation: 'mute' }), /not supported/);
+  await assert.rejects(backend({ feature: 'power', operation: 'set', value: 4 }), /not supported/);
+  assert.deepEqual(calls, []);
+});

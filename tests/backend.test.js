@@ -118,3 +118,17 @@ test('other systems report no capabilities and reject every request', async () =
   assert.deepEqual(backend.capabilities, { mute: false, power: false });
   await assert.rejects(backend.execute({ feature: 'volume', operation: 'read' }), /Unsupported operating system/);
 });
+
+test('a helper that fails silently gives a fixed message and logs the details', async () => {
+  const error = new Error('Command failed: powershell.exe -File C:\\Users\\someone\\windows-volume.ps1');
+  const { execute, logs } = setup('win32', { fail: { error } });
+  await assert.rejects(execute({ feature: 'volume', operation: 'read' }), { message: 'The monitor helper failed without an explanation.' });
+  assert.match(logs[0], /windows-volume\.ps1/);
+});
+
+for (const output of ['{}', 'null', '[]', '{"current":"50"}', '{"current":101}', '{"current":null}']) {
+  test(`a Windows reply of ${output} is an error, not a reading`, async () => {
+    const backend = createMonitorBackend({ platform: 'win32', logError() {}, exec: (_f, _a, _o, done) => done(null, output, '') });
+    await assert.rejects(backend.execute({ feature: 'volume', operation: 'read' }), /Invalid monitor response/);
+  });
+}

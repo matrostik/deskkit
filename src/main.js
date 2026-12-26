@@ -187,9 +187,9 @@ function updateSettings(patch) {
     if (refusal) delete accepted.shortcuts;
   }
 
-  let next;
+  let next = previous;
   try {
-    next = settingsStore.update(accepted);
+    if (Object.keys(accepted).length) next = settingsStore.update(accepted);
   } catch (error) {
     if (accepted.shortcuts && previous.shortcutsEnabled) shortcuts.enable(previous.shortcuts);
     throw error;
@@ -227,6 +227,20 @@ function initSettings() {
 // Tray
 // ---------------------------------------------------------------------------
 
+// Tray clicks have no window to report to, so show any problem in a dialog.
+function changeSettingFromTray(patch) {
+  let message;
+  try {
+    const { error, shortcutNotice } = updateSettings(patch);
+    message = error || ('shortcutsEnabled' in patch && shortcutNotice);
+  } catch (error) {
+    console.error('Could not save a setting from the tray:', error.message);
+    message = 'Could not save the setting.';
+    buildTrayMenu(); // Put the clicked checkbox back.
+  }
+  if (message) dialog.showErrorBox(APP_NAME, message);
+}
+
 function buildTrayMenu() {
   if (!tray) return;
   const settings = settingsStore.get();
@@ -238,17 +252,13 @@ function buildTrayMenu() {
       label: 'Global shortcuts',
       type: 'checkbox',
       checked: settings.shortcutsEnabled,
-      click: item => {
-        const { error, shortcutNotice } = updateSettings({ shortcutsEnabled: item.checked });
-        const message = error || shortcutNotice;
-        if (message) dialog.showErrorBox(APP_NAME, message);
-      }
+      click: item => changeSettingFromTray({ shortcutsEnabled: item.checked })
     },
     {
       label: 'Sync with system volume',
       type: 'checkbox',
       checked: settings.syncOsVolume,
-      click: item => updateSettings({ syncOsVolume: item.checked })
+      click: item => changeSettingFromTray({ syncOsVolume: item.checked })
     },
     {
       label: 'Appearance',
@@ -256,7 +266,7 @@ function buildTrayMenu() {
         label,
         type: 'radio',
         checked: settings.theme === value,
-        click: () => updateSettings({ theme: value })
+        click: () => changeSettingFromTray({ theme: value })
       }))
     },
     { type: 'separator' },
@@ -298,16 +308,14 @@ if (!SMOKE_TEST && !app.requestSingleInstanceLock()) {
   app.whenReady().then(start);
 }
 
-function start() {
-  applyDockIcon();
-  Menu.setApplicationMenu(null);
-  const settings = initSettings();
-
+function registerMonitorHandlers() {
   // Each channel pins its feature so the renderer cannot address the other one by mistake.
   for (const feature of FEATURES) {
     ipcMain.handle(feature, (_event, operation) => monitor.request({ ...operation, feature }));
   }
+}
 
+function registerAppHandlers() {
   ipcMain.handle('settings-get', () => ({
     settings: settingsStore.get(),
     shortcutNotice: shortcuts.notice(),
@@ -341,7 +349,19 @@ function start() {
     clipboard.writeText(String(text || ''));
     return true;
   });
+}
 
+function registerWindowHandlers() {
+  ipcMain.handle('window-minimize', () => {
+    if (!window.isDestroyed()) window.minimize();
+  });
+  ipcMain.handle('window-close', () => {
+    if (!quitting && !window.isDestroyed()) window.hide();
+    else app.quit();
+  });
+}
+
+function createMainWindow() {
   window = new BrowserWindow({
     width: 400,
     height: 720,
@@ -364,27 +384,33 @@ function start() {
   nativeTheme.on('updated', () => {
     if (!window.isDestroyed()) window.setBackgroundColor(currentBackground());
   });
+}
 
-  ipcMain.handle('window-minimize', () => {
-    if (!window.isDestroyed()) window.minimize();
+function quitAfterSmokeTest() {
+  window.webContents.once('did-finish-load', async () => {
+    try {
+      const result = await monitor.request({ operation: 'read' });
+      if (!Number.isInteger(result.current)) throw new Error('Invalid volume result');
+      console.log('Electron smoke test passed; monitor volume:', result.current);
+      app.exit(0);
+    } catch (error) {
+      console.error(error.message);
+      app.exit(1);
+    }
   });
-  ipcMain.handle('window-close', () => {
-    if (!quitting && !window.isDestroyed()) window.hide();
-    else app.quit();
-  });
+}
+
+function start() {
+  applyDockIcon();
+  Menu.setApplicationMenu(null);
+  const settings = initSettings();
+  registerMonitorHandlers();
+  registerAppHandlers();
+  registerWindowHandlers();
+  createMainWindow();
 
   if (SMOKE_TEST) {
-    window.webContents.once('did-finish-load', async () => {
-      try {
-        const result = await monitor.request({ operation: 'read' });
-        if (!Number.isInteger(result.current)) throw new Error('Invalid volume result');
-        console.log('Electron smoke test passed; monitor volume:', result.current);
-        app.exit(0);
-      } catch (error) {
-        console.error(error.message);
-        app.exit(1);
-      }
-    });
+    quitAfterSmokeTest();
   } else {
     createTray();
     window.on('close', event => { if (!quitting) { event.preventDefault(); window.hide(); } });

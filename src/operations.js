@@ -1,6 +1,9 @@
 'use strict';
 // Monitor features Monitron can control over DDC/CI.
 const FEATURES = Object.freeze(['volume', 'brightness', 'contrast', 'input', 'power']);
+// Features measured from 0 to 100.
+const LEVEL_FEATURES = Object.freeze(['volume', 'brightness', 'contrast']);
+
 function parseRequest(request) {
   const feature = request?.feature ?? 'volume';
   if (!FEATURES.includes(feature)) throw new Error('Invalid monitor feature');
@@ -27,4 +30,4 @@ function parseRequest(request) {
   throw new Error(`Invalid operation or ${feature}`);
 }
 
-module.exports = { FEATURES, parseRequest };
+module.exports = { FEATURES, LEVEL_FEATURES, parseRequest };

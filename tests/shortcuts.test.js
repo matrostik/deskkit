@@ -103,3 +103,12 @@ test('default bindings are described as one combo per feature', () => {
     { feature: 'brightness', combos: [{ modifiers: ['Ctrl', 'Alt'], keys: ['←', '→'] }], hasFineStep: true }
   ]);
 });
+
+test('a malformed saved shortcut named like a built-in property can still be shown', () => {
+  for (const accelerator of ['Alt+constructor', 'toString+Up', '__proto__+Up']) {
+    const bindings = withKeys({ volumeUp: accelerator });
+    assert.doesNotThrow(() => describeBindings(bindings, false));
+    assert.equal(typeof formatAccelerator(accelerator, false), 'string');
+  }
+  assert.equal(formatAccelerator('Alt+constructor', false), 'Alt+Constructor');
+});

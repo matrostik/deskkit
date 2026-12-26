@@ -145,10 +145,51 @@ test('an extra command such as mute reports mute but never moves the slider', as
   const ui = await setup();
   ui.presetChips[0].click();
   let finish;
-  ui.control.run(() => new Promise(resolve => { finish = resolve; }), 'Muting…');
+  ui.control.run(() => new Promise(resolve => { finish = resolve; }), { busyText: 'Muting…', action: 'mute' });
   assert.equal(ui.states.at(-1).busyText, 'Muting…');
   finish({ current: 50, muted: true });
   await settle();
   assert.equal(ui.value.textContent, '25%');
   assert.equal(ui.states.at(-1).muted, true);
+});
+
+test('an outside change during a mute updates the level, so the next step starts from it', async () => {
+  const ui = await setup();
+  let finish;
+  ui.control.run(() => new Promise(resolve => { finish = resolve; }), { busyText: 'Muting…', action: 'mute' });
+  ui.push({ current: 20, muted: false });
+  assert.equal(ui.value.textContent, '20%');
+  finish({ current: 20, muted: true });
+  await settle();
+  assert.equal(ui.value.textContent, '20%');
+  ui.stepButtons[2].click();
+  assert.equal(ui.calls.at(-1).value, 21);
+});
+
+for (const order of ['before', 'after']) {
+  test(`a mute failure is named and leaves a level change started ${order} it alone`, async () => {
+    const ui = await setup();
+    let fail;
+    const mute = () => ui.control.run(() => new Promise((_resolve, reject) => { fail = reject; }), { busyText: 'Muting…', action: 'mute' });
+    if (order === 'after') mute();
+    ui.presetChips[0].click();
+    if (order === 'before') mute();
+    fail(new Error('No reply'));
+    await settle();
+    assert.equal(ui.value.textContent, '25%');
+    assert.deepEqual(ui.calls.map(call => call.operation), ['set']);
+    await ui.calls[0].reply({ current: 25, requested: 25 });
+    assert.equal(ui.value.textContent, '25%');
+    assert.equal(ui.notice.textContent, 'Could not mute: No reply');
+  });
+}
+
+test('a mute failure on its own reads the monitor again', async () => {
+  const ui = await setup();
+  ui.control.run(async () => { throw new Error('No reply'); }, { busyText: 'Muting…', action: 'mute' });
+  await settle();
+  await ui.calls[0].reply({ current: 45 });
+  assert.equal(ui.value.textContent, '45%');
+  assert.equal(ui.notice.textContent, 'Could not mute: No reply');
+  assert.equal(ui.slider.disabled, false);
 });

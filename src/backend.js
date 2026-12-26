@@ -4,6 +4,7 @@ const path = require('node:path');
 const { createWindowsBackend } = require('./windows');
 const { createMacBackend } = require('./macos');
 const { sanitizeErrorMessage } = require('./errors');
+const { LEVEL_FEATURES } = require('./operations');
 
 const COMMAND_TIMEOUT_MS = 8000;
 const M1DDC_PATH = path.join(__dirname, '..', 'vendor', 'm1ddc', 'm1ddc');
@@ -41,7 +42,8 @@ function createHelperRunner({ helper, missingHelper }, exec) {
       if (error.code === 'ENOENT' && missingHelper) return reject(new Error(missingHelper));
       const output = stderr.trim() || stdout.trim();
       if (!output && error.killed) return reject(new Error('Monitor did not respond in time.'));
-      reject(new Error(output || error.message));
+      // Node's own message holds the full command line, so keep it for the log only.
+      reject(output ? new Error(output) : new Error('The monitor helper failed without an explanation.', { cause: error }));
     });
   });
 }
@@ -50,6 +52,13 @@ function requireSupport({ feature, operation }, { capabilities, systemName }) {
   const isMute = operation === 'mute' || operation === 'unmute';
   if (isMute && !capabilities.mute) throw new Error(`Mute is not available on ${systemName}.`);
   if (feature === 'power' && !capabilities.power) throw new Error(`Power control is not available on ${systemName}.`);
+}
+
+// A level must be 0-100. Other features may be null after a change, when the monitor stopped answering.
+function isValidReading(reading, { feature, operation }) {
+  const current = reading?.current;
+  if (LEVEL_FEATURES.includes(feature)) return Number.isInteger(current) && current >= 0 && current <= 100;
+  return Number.isInteger(current) || (current === null && operation === 'set');
 }
 
 /**
@@ -68,7 +77,10 @@ function createMonitorBackend({ platform = process.platform, exec = execFile, lo
   async function execute(request) {
     try {
       if (definition !== UNSUPPORTED) requireSupport(request, definition);
-      const { current, maximum, requested = null, muted } = await adapter(request);
+      const reading = await adapter(request);
+      if (!isValidReading(reading, request)) throw new Error('Invalid monitor response');
+      const { current, maximum, muted } = reading;
+      const requested = request.operation === 'set' ? request.value : null;
       return {
         current,
         maximum,
@@ -77,7 +89,7 @@ function createMonitorBackend({ platform = process.platform, exec = execFile, lo
         confirmed: requested === null || current === requested
       };
     } catch (error) {
-      logError(`Monitor ${request.feature} ${request.operation} failed:`, error.message);
+      logError(`Monitor ${request.feature} ${request.operation} failed:`, error.cause?.message ?? error.message);
       throw new Error(sanitizeErrorMessage(error));
     }
   }
