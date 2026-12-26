@@ -148,12 +148,22 @@ function unregisterShortcuts() {
   registeredKeys = [];
 }
 
+// Electron returns false for a key that is taken, but throws for an accelerator it cannot parse.
+function tryRegister(key, callback) {
+  try {
+    return globalShortcut.register(key, callback);
+  } catch (error) {
+    console.error(`Invalid global shortcut "${key}":`, error.message);
+    return false;
+  }
+}
+
 function registerShortcuts() {
   unregisterShortcuts();
   const shortcuts = getActiveShortcuts();
   const newlyRegistered = [];
   const ok = shortcuts.every(([key, feature, direction, setting]) => {
-    const registered = globalShortcut.register(key, async () => {
+    const registered = tryRegister(key, async () => {
       try {
         const step = direction * settingsStore.get()[setting];
         const reading = await request({ feature, operation: 'read' });
@@ -309,8 +319,13 @@ function applySettings(previous, next) {
   if (shortcutsChanged) {
     if (!next.shortcutsEnabled) unregisterShortcuts();
     else if (!registerShortcuts()) {
-      corrections.shortcutsEnabled = false;
-      errors.push('Could not register the global shortcuts. They may already be in use by another app.');
+      errors.push('Could not register the global shortcuts. A shortcut may be invalid, used twice, or in use by another app.');
+      // Go back to the shortcuts that worked; turn the feature off only if there are none.
+      if (previous.shortcutsEnabled) {
+        corrections.shortcuts = previous.shortcuts;
+        settingsStore.update({ shortcuts: previous.shortcuts });
+      }
+      if (!previous.shortcutsEnabled || !registerShortcuts()) corrections.shortcutsEnabled = false;
     }
   }
 

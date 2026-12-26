@@ -293,7 +293,7 @@ async function performMuteToggle() {
   setStatus('busy', `${next ? 'Muting' : 'Unmuting'}…`);
   syncControls();
   try {
-    const result = next ? await window.monitor.mute() : await window.monitor.unmute();
+    const result = await window.monitor.mute(next);
     connected = true;
     setMuted(result.muted);
     setStatus('connected', 'DDC/CI ready');

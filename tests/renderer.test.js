@@ -34,7 +34,7 @@ function element(dataset = {}, id = '') {
   };
 }
 
-async function loadRenderer({ brightnessError = null, contrastError = null, inputError = null, initialSettings = {}, prefersDark = null } = {}) {
+async function loadRenderer({ brightnessError = null, contrastError = null, inputError = null, initialSettings = {}, prefersDark = null, initialMuted = false } = {}) {
   const nodes = new Map();
   const get = selector => {
     if (!nodes.has(selector)) nodes.set(selector, element({}, selector.replace('#', '')));
@@ -59,6 +59,7 @@ async function loadRenderer({ brightnessError = null, contrastError = null, inpu
 
   let settings = { ...DEFAULTS, volumeStep: 3, largeVolumeStep: 9, shortcutVolumeStep: 7, brightnessStep: 2, largeBrightnessStep: 20, contrastStep: 2, largeContrastStep: 15, shortcutsEnabled: true, ...initialSettings };
   const writes = [];
+  const muteWrites = [];
   const brightnessWrites = [];
   const contrastWrites = [];
   const inputWrites = [];
@@ -68,7 +69,8 @@ async function loadRenderer({ brightnessError = null, contrastError = null, inpu
   let failSave = false;
   let wheelCallback;
   const monitor = {
-    platform: 'win32', read: async () => ({ current: 50, muted: false }),
+    platform: 'win32', read: async () => ({ current: 50, muted: initialMuted }),
+    mute: async muted => { muteWrites.push(muted); return { current: 50, muted }; },
     set: async value => { writes.push(value); return { current: value, muted: false }; },
     getSettings: async () => ({ settings, capabilities: { launchAtLogin: true } }),
     setSettings: async patch => {
@@ -131,7 +133,7 @@ async function loadRenderer({ brightnessError = null, contrastError = null, inpu
   return {
     get, buttons, brightnessButtons, contrastButtons, inputChips, inputs,
     mainTabs, defaultTabRadios, tabs, panes, portEnableCbs, portNameInputs, shortcutKeyInputs,
-    writes, brightnessWrites, contrastWrites, inputWrites, powerWrites, settingPatches, monitor,
+    writes, muteWrites, brightnessWrites, contrastWrites, inputWrites, powerWrites, settingPatches, monitor,
     changeSettings: settingsChanged, flushWheel: () => wheelCallback(), failSave: () => { failSave = true; }
   };
 }
@@ -388,4 +390,20 @@ test('titlebar theme toggle respects system theme and switches between light and
   ui.changeSettings({ ...DEFAULTS, theme: 'light' });
   assert.equal(sun.hidden, true);
   assert.equal(moon.hidden, false);
+});
+
+test('mute button mutes an unmuted monitor and then unmutes it', async () => {
+  const ui = await loadRenderer();
+  await ui.get('#mute').listeners.click();
+  assert.equal(ui.get('#mute-label').textContent, 'Unmute');
+  await ui.get('#mute').listeners.click();
+  assert.equal(ui.get('#mute-label').textContent, 'Mute');
+  assert.deepEqual(ui.muteWrites, [true, false]);
+});
+
+test('mute button unmutes a monitor that was already muted', async () => {
+  const ui = await loadRenderer({ initialMuted: true });
+  await ui.get('#mute').listeners.click();
+  assert.deepEqual(ui.muteWrites, [false]);
+  assert.equal(ui.get('#status').textContent, 'DDC/CI ready');
 });

@@ -16,7 +16,12 @@ function loadShortcuts() {
     app: { setAppUserModelId() {}, requestSingleInstanceLock: () => true,
       on() {}, whenReady: () => ({ then() {} }) },
     globalShortcut: { unregister: key => callbacks.delete(key),
-      register: (key, callback) => { callbacks.set(key, callback); return true; } },
+      register: (key, callback) => {
+        if (key.includes('bogus')) throw new TypeError('conversion failure');
+        if (callbacks.has(key)) return false;
+        callbacks.set(key, callback);
+        return true;
+      } },
     dialog: { showErrorBox: (_title, message) => errors.push(message) }
   };
   const childProcess = { execFile(_file, args, _options, callback) {
@@ -31,7 +36,13 @@ function loadShortcuts() {
     require: name => name === 'electron' ? electron : name === 'node:child_process' ? childProcess
       : name.startsWith('.') ? require(path.join('../src', name)) : require(name),
     process: { platform: 'win32', argv: [] }, __dirname: path.resolve('src'), console,
-    store: { get: () => settings }
+    store: {
+      get: () => settings,
+      update: patch => {
+        settings = { ...settings, ...patch, shortcuts: { ...settings.shortcuts, ...patch.shortcuts } };
+        return settings;
+      }
+    }
   });
   vm.runInContext(fs.readFileSync(require.resolve('../src/main'), 'utf8'), context);
   vm.runInContext('settingsStore = store; registerShortcuts();', context);
@@ -39,6 +50,11 @@ function loadShortcuts() {
     callbacks, writes, features, errors,
     update: patch => { settings = { ...settings, ...patch }; },
     register: () => vm.runInContext('registerShortcuts();', context),
+    settings: () => settings,
+    updateSettings: patch => {
+      context.patch = patch;
+      return vm.runInContext('updateSettings(patch)', context);
+    },
     fail: () => { failRead = true; }
   };
 }
@@ -97,4 +113,32 @@ test('custom shortcuts are registered and dispatched correctly', async () => {
   assert.ok(!ui.callbacks.has('CommandOrControl+Alt+Up'));
   await ui.callbacks.get('Alt+PageUp')();
   assert.deepEqual(ui.writes, [57]);
+});
+
+for (const [name, accelerator] of [['malformed', 'bogus+key'], ['conflicting', DEFAULTS.shortcuts.volumeDown]]) {
+  test(`a ${name} shortcut is refused and the previous shortcuts keep working`, async () => {
+    const ui = loadShortcuts();
+    ui.update({ shortcutsEnabled: true });
+    const outcome = ui.updateSettings({ shortcuts: { volumeUp: accelerator } });
+    assert.match(outcome.error, /shortcut/i);
+    assert.equal(outcome.settings.shortcutsEnabled, true);
+    assert.deepEqual({ ...ui.settings().shortcuts }, { ...DEFAULTS.shortcuts });
+    await ui.callbacks.get(DEFAULTS.shortcuts.volumeUp)();
+    assert.deepEqual(ui.writes, [57]);
+  });
+}
+
+test('a malformed saved shortcut fails registration without throwing', () => {
+  const ui = loadShortcuts();
+  ui.update({ shortcuts: { ...DEFAULTS.shortcuts, brightnessDown: 'bogus+key' } });
+  assert.equal(ui.register(), false);
+  assert.equal(ui.callbacks.size, 0);
+});
+
+test('enabling shortcuts with a malformed saved binding leaves them disabled', () => {
+  const ui = loadShortcuts();
+  ui.update({ shortcutsEnabled: false, shortcuts: { ...DEFAULTS.shortcuts, volumeUp: 'bogus+key' } });
+  const outcome = ui.updateSettings({ shortcutsEnabled: true });
+  assert.match(outcome.error, /shortcut/i);
+  assert.equal(outcome.settings.shortcutsEnabled, false);
 });
