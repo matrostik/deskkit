@@ -190,7 +190,9 @@ npm run dist:mac
 │   ├── mac-media-keys.swift    # macOS keyboard volume key listener (CGEvent tap)
 │   ├── probe-volume.ps1        # Read-only Windows DDC/CI probe script
 │   ├── windows-audio-listener.ps1 # Windows system volume/mute sync listener
-│   ├── windows-key-lock.ps1    # Windows key blocking helper (low-level keyboard hook)
+│   ├── windows-foreground.cs   # Full-screen app check shared by the keyboard helpers
+│   ├── windows-key-lock.ps1    # Windows key blocking helper: input and output
+│   ├── windows-key-lock.cs     # Windows key blocking helper: low-level keyboard hook
 │   └── windows-volume.ps1      # Windows DDC/CI monitor control script (dxva2.dll)
 ├── src/                        # Electron application source
 │   ├── backend.js              # Unified platform backend interface & capability checks
@@ -210,7 +212,8 @@ npm run dist:mac
 │   ├── style.css               # Tactile instrument light/dark theme stylesheet
 │   ├── sync.js                 # OS audio sync & macOS media key integration
 │   ├── volume.js               # Level/volume calculations and clamping
-│   ├── win-key-lock.js         # Windows key lock helper lifecycle & status
+│   ├── win-key-lock.js         # Windows key lock configuration & states
+│   ├── windows-helper.js       # Starts, restarts & reports on a PowerShell helper
 │   └── windows.js              # Windows PowerShell DDC/CI helper bridge
 ├── tests/                      # Automated unit & integration tests (node:test)
 └── vendor/
