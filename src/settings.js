@@ -84,20 +84,35 @@ const MAX_STEP = 100;
 const isValidStep = value => Number.isInteger(value) && value >= MIN_STEP && value <= MAX_STEP;
 
 const isValidName = (key, name) => typeof name === 'string' && LISTS[key].pattern.test(name);
-const isRepeated = (name, index, list) => list.findIndex(other => other.toLowerCase() === name.toLowerCase()) !== index;
+
+// The first name that repeats an earlier one, or undefined.
+function findRepeated(names) {
+  const seen = new Set();
+  return names.find(name => {
+    const key = name.toLowerCase();
+    if (seen.has(key)) return true;
+    seen.add(key);
+    return false;
+  });
+}
 
 function cleanList(key, source) {
   if (!Array.isArray(source)) return [...DEFAULTS[key]];
-  return source.filter(name => isValidName(key, name)).filter((...args) => !isRepeated(...args)).slice(0, LISTS[key].maxLength);
+  const names = new Map();
+  for (const name of source) {
+    if (names.size >= LISTS[key].maxLength) break;
+    if (isValidName(key, name) && !names.has(name.toLowerCase())) names.set(name.toLowerCase(), name);
+  }
+  return [...names.values()];
 }
 
 function validateList(key, value) {
   if (!Array.isArray(value)) throw new TypeError(`Invalid value for ${key}`);
+  if (value.length > LISTS[key].maxLength) throw new TypeError(`The list is full (${LISTS[key].maxLength} at most).`);
   const invalid = value.find(name => !isValidName(key, name));
   if (invalid !== undefined) throw new TypeError(`"${invalid}" ${LISTS[key].problem}.`);
-  const repeated = value.find(isRepeated);
+  const repeated = findRepeated(value);
   if (repeated !== undefined) throw new TypeError(`${repeated} is already in the list.`);
-  if (value.length > LISTS[key].maxLength) throw new TypeError(`The list is full (${LISTS[key].maxLength} at most).`);
   return [...value];
 }
 

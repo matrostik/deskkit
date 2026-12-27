@@ -436,6 +436,18 @@ function layoutFixText() {
   }
 }
 
+// Names that differ only in case are the same, as in src/settings.js.
+const isSameName = (a, b) => a.toLowerCase() === b.toLowerCase();
+const without = (list, name) => list.filter(other => !isSameName(other, name));
+const isLanguageIncluded = ({ tag }) => !settings.layoutFixExcludedLanguages.some(other => isSameName(other, tag));
+
+// A list is saved as a whole, so make each change to the result of the one before.
+let lastListSave = Promise.resolve();
+function changeList(setting, change, control) {
+  lastListSave = lastListSave.then(() => saveSetting({ [setting]: change(settings[setting]) }, control));
+  return lastListSave;
+}
+
 function languageRow({ tag, name, hasDictionary }) {
   const row = document.createElement('label');
   row.className = 'toggle-row';
@@ -455,10 +467,10 @@ function languageRow({ tag, name, hasDictionary }) {
   input.type = 'checkbox';
   input.className = 'switch';
   input.setAttribute('role', 'switch');
-  input.checked = !settings.layoutFixExcludedLanguages.includes(tag);
+  input.checked = isLanguageIncluded({ tag });
   input.addEventListener('change', () => {
-    const others = settings.layoutFixExcludedLanguages.filter(other => other !== tag);
-    return saveSetting({ layoutFixExcludedLanguages: input.checked ? others : [...others, tag] }, input);
+    const include = input.checked;
+    return changeList('layoutFixExcludedLanguages', tags => (include ? without(tags, tag) : [...without(tags, tag), tag]), input);
   });
   row.append(text, input);
   return row;
@@ -466,8 +478,7 @@ function languageRow({ tag, name, hasDictionary }) {
 
 function languagesHint(languages) {
   if (!languages.length) return settings.layoutFixEnabled ? '' : 'Turn on Layout fix to see your languages.';
-  const included = languages.filter(({ tag }) => !settings.layoutFixExcludedLanguages.includes(tag));
-  return included.length < 2 ? 'Layout fix needs at least two languages.' : '';
+  return languages.filter(isLanguageIncluded).length < 2 ? 'Layout fix needs at least two languages.' : '';
 }
 
 function pausedAppRow(app) {
@@ -482,7 +493,7 @@ function pausedAppRow(app) {
   remove.textContent = 'Remove';
   remove.setAttribute('aria-label', `Remove ${app}`);
   remove.addEventListener('click', async () => {
-    await saveSetting({ layoutFixPausedApps: settings.layoutFixPausedApps.filter(other => other !== app) }, remove);
+    await changeList('layoutFixPausedApps', apps => without(apps, app), remove);
     layoutFixAppName.focus({ preventScroll: true }); // The button is gone.
   });
   row.append(name, remove);
@@ -520,7 +531,7 @@ $('#layout-fix-add-app').addEventListener('submit', async event => {
   const typed = layoutFixAppName.value.trim();
   if (!typed) return;
   const app = /\.exe$/i.test(typed) ? typed : `${typed}.exe`;
-  if (await saveSetting({ layoutFixPausedApps: [...settings.layoutFixPausedApps, app] })) layoutFixAppName.value = '';
+  if (await changeList('layoutFixPausedApps', apps => [...apps, app])) layoutFixAppName.value = '';
 });
 
 window.monitor.onLayoutFixChanged(next => {

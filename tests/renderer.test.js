@@ -190,6 +190,23 @@ test('paused apps can be added and removed, and a refused name stays in the box'
   assert.equal(ui.get('#settings-notice').hidden, false);
 });
 
+test('quick changes to a list do not overwrite each other', async () => {
+  const ui = await loadRenderer({ capabilities: { layoutFix: true }, initialSettings: { layoutFixPausedApps: ['A.exe', 'B.exe', 'C.exe'] } });
+  const [first, second] = ui.get('#layout-fix-apps').children;
+  await Promise.all([first.children[1].listeners.click(), second.children[1].listeners.click()]);
+  assert.deepEqual(ui.settingPatches.at(-1), { layoutFixPausedApps: ['C.exe'] });
+});
+
+test('a stored language tag in another case is the same language', async () => {
+  const ui = await loadRenderer({ capabilities: { layoutFix: true }, initialSettings: { layoutFixExcludedLanguages: ['HE'] } });
+  ui.push('layout-fix-changed', { state: 'active', error: null, app: '', languages: LANGUAGES });
+  const hebrew = ui.get('#layout-fix-languages').children[1].children[1];
+  assert.equal(hebrew.checked, false);
+  hebrew.checked = true;
+  await hebrew.listeners.change();
+  assert.deepEqual(ui.settingPatches, [{ layoutFixExcludedLanguages: [] }]);
+});
+
 test('the Keyboard section opens from the tray only where it is supported', async () => {
   const ui = await loadRenderer({ capabilities: { layoutFix: true } });
   ui.push('open-settings', 'keyboard');

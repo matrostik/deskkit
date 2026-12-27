@@ -86,6 +86,32 @@ function runHelper({ name, states, start, onState, onEnd, logError, setTimer, cl
   };
 }
 
+// Decides when to start a crashed helper again. `schedule` returns false once it has failed too often in a row.
+function createRestarts({ setTimer, clearTimer, now }) {
+  let timer = null;
+  let failures = 0;
+  let startedAt = 0;
+  return {
+    isPending: () => timer !== null,
+    started() { startedAt = now(); },
+    reset() {
+      if (timer !== null) clearTimer(timer);
+      timer = null;
+      failures = 0;
+    },
+    schedule(restart) {
+      if (now() - startedAt >= STABLE_RUN_MS) failures = 0;
+      if (failures >= RESTART_DELAYS_MS.length) return false;
+      timer = setTimer(() => {
+        timer = null;
+        restart();
+      }, RESTART_DELAYS_MS[failures]);
+      failures += 1;
+      return true;
+    }
+  };
+}
+
 /**
  * Keeps one PowerShell helper script running while its feature is on, and restarts it if it crashes.
  *
@@ -110,8 +136,7 @@ function createWindowsHelper({
   const supported = platform === 'win32';
   let configLine = null; // null while turned off
   let helper = null;
-  let restartTimer = null;
-  let failures = 0;
+  const restarts = createRestarts({ setTimer, clearTimer, now });
   let current = { state: 'off', error: null };
 
   function setStatus(state, error = null, details = {}) {
@@ -126,9 +151,8 @@ function createWindowsHelper({
   }
 
   function launch() {
-    restartTimer = null;
     setStatus('starting');
-    const startedAt = now();
+    restarts.started();
     try {
       helper = runHelper({
         name,
@@ -140,7 +164,6 @@ function createWindowsHelper({
         onState: message => setStatus(message.state, null, readDetails(message)),
         onEnd: reason => {
           helper = null;
-          if (now() - startedAt >= STABLE_RUN_MS) failures = 0;
           helperFailed(reason);
         }
       });
@@ -153,20 +176,13 @@ function createWindowsHelper({
 
   function helperFailed(reason) {
     logError(`${name} helper failed:`, reason);
-    if (failures >= RESTART_DELAYS_MS.length) {
-      setStatus('error', `${name} stopped working. Turn it off and on to try again.`);
-      return;
-    }
-    setStatus('starting');
-    restartTimer = setTimer(launch, RESTART_DELAYS_MS[failures]);
-    failures += 1;
+    if (restarts.schedule(launch)) setStatus('starting');
+    else setStatus('error', `${name} stopped working. Turn it off and on to try again.`);
   }
 
   function stop() {
     configLine = null;
-    failures = 0;
-    if (restartTimer !== null) clearTimer(restartTimer);
-    restartTimer = null;
+    restarts.reset();
     if (helper) helper.kill();
     helper = null;
     setStatus('off');
@@ -180,8 +196,8 @@ function createWindowsHelper({
     configLine = line;
     if (helper) {
       helper.send(configLine);
-    } else if (restartTimer === null) {
-      failures = 0;
+    } else if (!restarts.isPending()) {
+      restarts.reset();
       launch();
     }
   }

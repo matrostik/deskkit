@@ -27,3 +27,21 @@ test('typing buffer', { skip: process.platform !== 'win32' && 'needs Windows Pow
     await t.test(name, () => assert.equal(results[index], expected));
   }
 });
+
+// Keys held back during a fix: Windows does not know their state yet, so the helper follows it.
+const SHIFT = 0xA0;
+const MODIFIER_CASES = [
+  ['Shift pressed meanwhile', [], ['+a0'], 'shift'],
+  ['Shift released meanwhile', [SHIFT], ['-a0'], ''],
+  ['one of two Ctrl keys released', [], ['+a2', '+a3', '-a2'], 'ctrl'],
+  ['AltGr, Win and an ordinary key', [], ['+a2', '+a5', '+5b', '+41'], 'ctrl alt win'],
+  ['Caps Lock switches once per press, not per repeat', [], ['+14', '+14', '-14'], 'caps'],
+  ['Caps Lock pressed twice', [], ['+14', '-14', '+14', '-14'], '']
+];
+
+test('modifiers of held keys', { skip: process.platform !== 'win32' && 'needs Windows PowerShell' }, async t => {
+  const results = runLayoutHarness(MODIFIER_CASES.map(([, keysDown, events]) => ({ keysDown, events })));
+  for (const [index, [name, , , expected]] of MODIFIER_CASES.entries()) {
+    await t.test(name, () => assert.equal(results[index], expected));
+  }
+});

@@ -1,5 +1,38 @@
 using System.Collections.Generic;
 
+public struct Modifiers { public bool Shift, Control, Alt, Win, Caps; }
+
+// Follows the modifier keys through key events that are held back, which Windows itself does not know about yet.
+public class ModifierTracker {
+    private const int CapsLock = 0x14, LeftWin = 0x5B, RightWin = 0x5C, LeftShift = 0xA0, RightShift = 0xA1, LeftControl = 0xA2, RightControl = 0xA3, LeftAlt = 0xA4, RightAlt = 0xA5;
+    public static readonly int[] Keys = { LeftWin, RightWin, LeftShift, RightShift, LeftControl, RightControl, LeftAlt, RightAlt, CapsLock };
+    private readonly HashSet<int> down;
+    private bool caps;
+
+    public ModifierTracker(IEnumerable<int> keysDown, bool capsOn) {
+        down = new HashSet<int>(keysDown);
+        caps = capsOn;
+    }
+
+    public void Handle(int key, bool isDown) {
+        if (System.Array.IndexOf(Keys, key) < 0) return;
+        if (!isDown) down.Remove(key);
+        else if (down.Add(key) && key == CapsLock) caps = !caps; // Not again for each repeat.
+    }
+
+    public Modifiers Now {
+        get {
+            return new Modifiers {
+                Shift = down.Contains(LeftShift) || down.Contains(RightShift),
+                Control = down.Contains(LeftControl) || down.Contains(RightControl),
+                Alt = down.Contains(LeftAlt) || down.Contains(RightAlt),
+                Win = down.Contains(LeftWin) || down.Contains(RightWin),
+                Caps = caps
+            };
+        }
+    }
+}
+
 // The last few words typed, as key presses. It must always match the text just before the caret, because a fix deletes
 // that text. Like the decider, it knows nothing about Windows. C# 5 only: Windows PowerShell 5.1 compiles this file.
 public class TypingBuffer {

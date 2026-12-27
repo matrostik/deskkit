@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Security.Cryptography;
 using System.Text;
 
 // Decides whether text was typed in the wrong keyboard layout. It knows nothing about Windows, so it can be tested
@@ -38,6 +39,15 @@ public class LayoutFixPlan {
     public string OldText, NewText;
     public string Word;   // The word that triggered the fix, as it appeared.
     public int WordCount; // How many of the last words are replaced.
+}
+
+// Words whose fix was undone. Keeps only fingerprints, so that no typed text stays in memory for long.
+public class UndoneWords {
+    private readonly HMACSHA256 hash = new HMACSHA256(); // Makes its own random key.
+    private readonly HashSet<string> fingerprints = new HashSet<string>();
+    private string Fingerprint(string word) { return Convert.ToBase64String(hash.ComputeHash(Encoding.Unicode.GetBytes(word))); }
+    public void Add(string word) { lock (fingerprints) fingerprints.Add(Fingerprint(word)); }
+    public bool Contains(string word) { lock (fingerprints) return fingerprints.Count > 0 && fingerprints.Contains(Fingerprint(word)); }
 }
 
 public static class LayoutDecider {
@@ -103,7 +113,7 @@ public static class LayoutDecider {
     // typed before the first. `others` has one layout for each other language. Returns null to leave the text alone, and
     // says why in `reason`, without quoting the text.
     public static LayoutFixPlan Decide(IList<TypedWord> words, bool startsTyping, LanguageLayout current,
-                                       IList<LanguageLayout> others, ICollection<string> ignoredWords, out string reason) {
+                                       IList<LanguageLayout> others, UndoneWords undoneWords, out string reason) {
         reason = "no dictionary for this language";
         if (words.Count == 0 || !current.HasDictionary) return null;
         TypedWord last = words[words.Count - 1];
@@ -111,7 +121,7 @@ public static class LayoutDecider {
         reason = "unknown text";
         if (string.IsNullOrEmpty(shown) || HasDigit(shown)) return null;
         reason = "undone or converted with the hotkey before";
-        if (last.Forced || ignoredWords.Contains(shown)) return null;
+        if (last.Forced || undoneWords.Contains(shown)) return null;
         reason = "already a word";
         if (IsWordIn(current, shown)) return null;
 
@@ -134,7 +144,7 @@ public static class LayoutDecider {
         reason = "fixed";
 
         var plan = new LayoutFixPlan { From = current, To = target, OldText = shown, NewText = Intended(last, target), Word = shown, WordCount = 1 };
-        AddEarlierWords(plan, words, startsTyping, ignoredWords);
+        AddEarlierWords(plan, words, startsTyping, undoneWords);
         return plan;
     }
 
@@ -144,12 +154,12 @@ public static class LayoutDecider {
     }
 
     // Words just before it that were too short or too ambiguous to fix were probably typed in the wrong layout too.
-    private static void AddEarlierWords(LayoutFixPlan plan, IList<TypedWord> words, bool startsTyping, ICollection<string> ignoredWords) {
+    private static void AddEarlierWords(LayoutFixPlan plan, IList<TypedWord> words, bool startsTyping, UndoneWords undoneWords) {
         int oldest = Math.Max(0, words.Count - 1 - MaxEarlierWords);
         for (int i = words.Count - 2; i >= oldest; i--) {
             string shown = OnScreen(words[i], plan.From);
             string intended = Intended(words[i], plan.To);
-            if (string.IsNullOrEmpty(shown) || intended == null || words[i].Forced || ignoredWords.Contains(shown)) return;
+            if (string.IsNullOrEmpty(shown) || intended == null || words[i].Forced || undoneWords.Contains(shown)) return;
             if (!IsWordIn(plan.To, intended)) return;
             // A real word in both languages is only suspicious if typing began with it.
             if (IsWordIn(plan.From, shown) && !(i == 0 && startsTyping)) return;

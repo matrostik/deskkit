@@ -21,6 +21,14 @@ public static class DeciderHarness {
         return new FakeLayout { Tag = tag, Map = map, DeadKeys = deadKeys, Words = words == "-" ? null : new HashSet<string>(words.Split(' ')) };
     }
 
+    // `events` are +key and -key, in hexadecimal. Returns the modifiers in effect afterwards.
+    public static string RunModifiers(int[] keysDown, string[] events) {
+        var tracker = new ModifierTracker(keysDown, false);
+        foreach (string text in events) tracker.Handle(Convert.ToInt32(text.Substring(1), 16), text[0] == '+');
+        Modifiers now = tracker.Now;
+        return string.Join(" ", new[] { now.Shift ? "shift" : "", now.Control ? "ctrl" : "", now.Alt ? "alt" : "", now.Win ? "win" : "", now.Caps ? "caps" : "" }.Where(name => name != ""));
+    }
+
     // `actions`: a letter is a key, _ Space, < Backspace, ? an unknown character, ! starting over.
     // Returns the words, with ? after an unknown one, and > in front if typing started there.
     public static string RunBuffer(string actions) {
@@ -50,10 +58,12 @@ public static class DeciderHarness {
         }
         if (mark == "forced") words.Last().Forced = true;
         if (mark == "unknown") words.Last().Unknown = true;
+        var undone = new UndoneWords();
+        foreach (string word in ignored.Split(' ')) undone.Add(word);
         string reason = "not convertible";
         LayoutFixPlan plan = mark == "convert"
             ? LayoutDecider.Convert(words.Last(), layouts[0], layouts[1])
-            : LayoutDecider.Decide(words, startsTyping, layouts[0], layouts.Skip(1).ToArray(), ignored.Split(' '), out reason);
+            : LayoutDecider.Decide(words, startsTyping, layouts[0], layouts.Skip(1).ToArray(), undone, out reason);
         return plan == null ? "none: " + reason : ((FakeLayout)plan.To).Tag + "|" + plan.OldText + "|" + plan.NewText;
     }
 }

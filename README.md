@@ -134,9 +134,9 @@ Open from the gear button beside the monitor's name:
 - **Undo or convert hotkey**: `Ctrl+Alt+Space` (default) or `Pause`. Right after a fix, it brings your text back, and that word is left alone until the layout fix restarts. Otherwise it converts the last word to your next language; press it again to go on to the one after.
 - **Paused apps**: Apps where text is not fixed automatically. Terminals, code editors and password managers are listed at first. The hotkey still works there.
 
-A word is fixed only if it has at least 4 letters, is not a word in the current language, and is a word in exactly one of the others. Up to three words just before it are fixed too if they fit.
+A word is fixed only if it has at least 4 letters, is not a word in the current language, and is a word in exactly one of the others. Up to three words just before it are fixed too if they fit. The first word you type may be changed even if it is also a word in the current language: `we need` typed in Hebrew starts with a real Hebrew word.
 
-**Privacy**: While the layout fix is on, a helper process sees every key press. It keeps the last few words in memory only, never writes or sends them anywhere, and does nothing in password fields.
+**Privacy**: While the layout fix is on, a helper process sees every key press. It keeps the last few words in memory only, never writes or sends them anywhere, and does nothing in password fields. Of a word whose fix you undo, it remembers only a fingerprint.
 
 **Limits**:
 - Enter and Tab do not fix the word before them.
@@ -173,7 +173,7 @@ Run the automated test suite with Node's built-in test runner:
 npm test
 ```
 
-On Windows with English (US), Hebrew and Ukrainian layouts, this also checks the layout fix with real key presses. It opens a small window and types into it for about 25 seconds, so do not use the keyboard or mouse meanwhile:
+On Windows with English (US), Hebrew and Ukrainian layouts, this also checks the layout fix with real key presses. It opens a small window and types into it for about 30 seconds, so do not use the keyboard or mouse meanwhile:
 
 ```bash
 powershell -NoProfile -STA -ExecutionPolicy Bypass -File tests/manual/layout-fix-window.ps1

@@ -59,6 +59,8 @@ test('a paused app or language that cannot be right is refused with a reason', (
   assert.throws(() => validatePatch({ layoutFixPausedApps: ['A.exe', 'a.exe'] }), /a\.exe is already in the list/);
   assert.throws(() => validatePatch({ layoutFixPausedApps: 'A.exe' }), /Invalid value/);
   assert.throws(() => validatePatch({ layoutFixPausedApps: Array.from({ length: 101 }, (_, i) => `${i}.exe`) }), /list is full/);
+  // The length comes first, so a huge list is refused without looking at each name.
+  assert.throws(() => validatePatch({ layoutFixPausedApps: new Array(1e6).fill(5) }), /list is full/);
   assert.throws(() => validatePatch({ layoutFixExcludedLanguages: ['he brew'] }), /is not a language/);
 });
 

@@ -2,7 +2,6 @@
 using System.Collections.Generic;
 using System.Drawing;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -17,13 +16,14 @@ public class LayoutFixWindow : Form {
     [DllImport("user32.dll")] private static extern int GetKeyboardLayoutList(int count, IntPtr[] layouts);
     [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, IntPtr process);
-    [DllImport("user32.dll")] private static extern uint MapVirtualKeyEx(uint code, uint type, IntPtr layout);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
 
     private const string Keys = "qwertyuiop[]asdfghjkl;'zxcvbnm,./";
     private static readonly int[] Scans = { 0x10,0x11,0x12,0x13,0x14,0x15,0x16,0x17,0x18,0x19,0x1A,0x1B,0x1E,0x1F,0x20,0x21,0x22,0x23,0x24,0x25,0x26,0x27,0x28,0x2C,0x2D,0x2E,0x2F,0x30,0x31,0x32,0x33,0x34,0x35 };
     private readonly TextBox box = new TextBox { Multiline = true, Dock = DockStyle.Fill, Font = new Font("Segoe UI", 14) };
     private IntPtr boxHandle;
     private uint uiThread;
+    private string startAt = ""; // Skip the cases before this one.
     public readonly List<string> Results = new List<string>();
 
     public LayoutFixWindow() {
@@ -41,12 +41,18 @@ public class LayoutFixWindow : Form {
         SendInput(1, new[] { input }, Marshal.SizeOf(typeof(INPUT)));
     }
 
+    private static string AppInFront() {
+        uint process;
+        GetWindowThreadProcessId(GetForegroundWindow(), out process);
+        try { return System.Diagnostics.Process.GetProcessById((int)process).ProcessName; } catch (ArgumentException) { return "an unknown app"; }
+    }
+
     private bool InFront() { return GetForegroundWindow() == (IntPtr)Invoke(new Func<IntPtr>(() => Handle)); }
 
     // `{H}` is the hotkey (Ctrl+Alt+Space), `<` is Backspace, `^` is Ctrl+A, `|` is a pause. Capitals hold Shift.
     private void Type(string keys, int delay) {
         for (int i = 0; i < keys.Length; i++) {
-            if (!InFront()) throw new Exception("the test window lost focus");
+            if (!InFront()) throw new Exception("the test window lost focus to " + AppInFront());
             char c = keys[i];
             if (c == '|') { Thread.Sleep(400); continue; }
             if (c == '^') {
@@ -69,6 +75,8 @@ public class LayoutFixWindow : Form {
     private string Language() { return ((long)GetKeyboardLayout(uiThread) & 0xFFFF).ToString("x4"); }
 
     private void Case(string name, long layout, string keys, int delay, string expected, string language) {
+        if (name == startAt) startAt = "";
+        if (startAt != "" && name != "warm-up") return;
         PostMessage(boxHandle, 0x50, IntPtr.Zero, (IntPtr)layout);
         Invoke(new Action(() => { box.Clear(); }));
         Raw(0x01, false, false); Raw(0x01, true, false); // Esc starts over
@@ -100,6 +108,8 @@ public class LayoutFixWindow : Form {
             Case("short words before it", He, "we need ", 40, "we need ", "0409");
             Case("typing on, 40 ms per key", He, "hello world again ", 40, "hello world again ", "0409");
             Case("typing on, 15 ms per key", He, "hello world again ", 15, "hello world again ", "0409");
+            Case("typing on with capitals, no delay", He, "hello World Again ", 0, "hello World Again ", "0409");
+            Case("select all during a fix", He, "hello ^keyboard ", 0, "keyboard ", "0409");
             Case("backspace inside the word", En, "ghbx<dsn ", 40, "привіт ", "0422");
             Case("cleared with Backspace first", En, "jr<<<<<<ghbdsn ", 40, "привіт ", "0422");
             Case("cleared with Ctrl+A and Backspace first", En, "jr ^<ghbdsn ", 40, "привіт ", "0422");
@@ -126,10 +136,10 @@ public class LayoutFixWindow : Form {
         new Thread(RunCases) { IsBackground = true }.Start();
     }
 
-    public static string[] RunTests() {
+    public static string[] RunTests(string startAt) {
         LayoutFix.AcceptInjectedKeys = true;
         LayoutFix.Configure(true, true, "ctrl-alt-space", new string[0], new string[0]);
-        var form = new LayoutFixWindow();
+        var form = new LayoutFixWindow { startAt = startAt };
         Application.Run(form);
         return form.Results.ToArray();
     }
