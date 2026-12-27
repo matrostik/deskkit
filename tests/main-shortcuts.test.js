@@ -25,12 +25,13 @@ function createFakeStore(initial) {
   };
 }
 
-function loadShortcuts({ platform = 'win32', winKeyLockSupported = true } = {}) {
+function loadShortcuts({ platform = 'win32', winKeyLockSupported = true, layoutFixSupported = true } = {}) {
   const callbacks = new Map();
   const writes = [];
   const features = [];
   const errors = [];
   const lockConfigs = [];
+  const layoutConfigs = [];
   const sentMessages = [];
   let shownCount = 0;
   const store = createFakeStore({ ...DEFAULTS, shortcutVolumeStep: 7, volumeStep: 3, shortcutBrightnessStep: 10, brightnessStep: 4 });
@@ -67,6 +68,7 @@ function loadShortcuts({ platform = 'win32', winKeyLockSupported = true } = {}) 
   const context = vm.createContext({
     require: name => name === 'electron' ? electron : name === './backend' ? { createMonitorBackend: () => ({ capabilities: {}, execute: backend }) }
       : name === './win-key-lock' ? { createWinKeyLock: () => ({ supported: winKeyLockSupported, apply: config => lockConfigs.push(config) }) }
+      : name === './layout-fix' ? { createLayoutFix: () => ({ supported: layoutFixSupported, apply: config => layoutConfigs.push(config) }) }
       : name.startsWith('.') ? require(path.join('../src', name)) : require(name),
     process: { platform, argv: [] }, __dirname: path.resolve('src'), console,
     store, fakeWindow
@@ -79,7 +81,7 @@ function loadShortcuts({ platform = 'win32', winKeyLockSupported = true } = {}) 
     return trayMenu;
   }
   return {
-    callbacks, writes, features, errors, lockConfigs, sentMessages,
+    callbacks, writes, features, errors, lockConfigs, layoutConfigs, sentMessages,
     shownCount: () => shownCount,
     saved: store.saved, failSave: store.failSave, update: store.preset,
     register: () => vm.runInContext('shortcuts.enable(settingsStore.get().shortcuts);', context),
@@ -225,7 +227,21 @@ test('the tray turns the Windows key lock on, and unrelated settings leave it al
   ]);
 });
 
-test('tray menu groups Monitor, Gaming and Settings and omits Gaming when unsupported', () => {
+test('the tray turns layout fix on, and unrelated settings leave it alone', () => {
+  const ui = loadShortcuts();
+  assert.equal(ui.clickTray('Fix wrong keyboard layout'), true);
+  ui.updateSettings({ volumeStep: 4, layoutFixPausedApps: [...DEFAULTS.layoutFixPausedApps] });
+  ui.updateSettings({ layoutFixPausedApps: ['A.exe'] });
+  const expected = { enabled: true, automatic: true, pauseFullscreen: true, hotkey: 'ctrl-alt-space', excludedLanguages: [] };
+  assert.deepEqual(ui.layoutConfigs.map(config => ({ ...config })), [
+    { ...expected, pausedApps: DEFAULTS.layoutFixPausedApps },
+    { ...expected, pausedApps: ['A.exe'] }
+  ]);
+  ui.clickTray('Open Keyboard');
+  assert.deepEqual(ui.sentMessages.at(-1), ['open-settings', 'keyboard']);
+});
+
+test('tray menu groups Monitor, Gaming, Keyboard and Settings and omits unsupported ones', () => {
   const win = loadShortcuts({ winKeyLockSupported: true });
   const winLabels = Array.from(win.getTrayMenu(), item => item.label).filter(Boolean);
   assert.deepEqual(winLabels, [
@@ -239,12 +255,15 @@ test('tray menu groups Monitor, Gaming and Settings and omits Gaming when unsupp
     'Keys to block',
     'When to block',
     'Open Gaming',
+    'Keyboard',
+    'Fix wrong keyboard layout',
+    'Open Keyboard',
     'Appearance',
     'Settings…',
     'Quit'
   ]);
 
-  const mac = loadShortcuts({ platform: 'darwin', winKeyLockSupported: false });
+  const mac = loadShortcuts({ platform: 'darwin', winKeyLockSupported: false, layoutFixSupported: false });
   const macLabels = Array.from(mac.getTrayMenu(), item => item.label).filter(Boolean);
   assert.deepEqual(macLabels, [
     'Show DeskKit',

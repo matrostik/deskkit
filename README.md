@@ -16,9 +16,10 @@ Repository: [https://github.com/matrostik/deskkit](https://github.com/matrostik/
   - **macOS**: Polls macOS output volume; when the HDMI output has no system volume control, falls back to the compiled `scripts/mac-media-keys` Swift helper to listen for keyboard volume keys (requires Accessibility permission).
 - **Customizable Global Shortcuts**: Configure Electron accelerators for Volume Up/Down and Brightness Up/Down. `+Shift` fine-step variants are registered automatically unless another binding already claims that combo. Invalid, duplicate, or taken shortcuts are refused or reported in Settings without breaking working bindings, and active shortcuts are shown live in the footer.
 - **Windows Key Lock** (Windows): Blocks the left, right, or both Windows keys while you play, either only while a full-screen app is in front or for as long as the lock is on. Toggle it from the titlebar or tray. It is off by default, and quitting DeskKit always unblocks the keys.
+- **Layout Fix** (Windows): Notices when you typed a word in the wrong keyboard layout, such as `ghbdsn` for `привіт`, replaces it when you press Space, and switches the keyboard. A hotkey undoes a fix or converts any word. It is off by default.
 - **Platform Capability Detection**: Features unavailable on the current OS (such as hardware mute and standby/power on macOS `m1ddc`) are automatically disabled with an explanation.
 - **Titlebar Quick Actions & Themes**: Toggle Light/Dark mode or re-read all monitor levels right from the titlebar. Supports **System**, **Light**, and **Dark** themes.
-- **System Tray & Single-Instance Lifecycle**: Closing the window hides DeskKit to the tray. Right-click the tray icon to open the window, use the Monitor section (global shortcuts, system-volume sync, Monitor settings), Gaming section on Windows (Windows key lock, keys to block, when to block, Open Gaming), switch appearance, open Settings, or quit. A single-instance lock prevents duplicate windows, and *Launch at login* stays aligned with the OS setting as source of truth.
+- **System Tray & Single-Instance Lifecycle**: Closing the window hides DeskKit to the tray. Right-click the tray icon to open the window, use the Monitor section (global shortcuts, system-volume sync, Monitor settings), Gaming section on Windows (Windows key lock, keys to block, when to block, Open Gaming), Keyboard section on Windows (layout fix, Open Keyboard), switch appearance, open Settings, or quit. A single-instance lock prevents duplicate windows, and *Launch at login* stays aligned with the OS setting as source of truth.
 - **Persistent Settings & Legacy Migration**: Preferences are stored in Electron's `userData/settings.json`. On first run, if no DeskKit settings file exists, DeskKit automatically copies an existing `Monitron` / `monitron` `settings.json` without removing the old file.
 - **Resilient DDC/CI Control & Error Handling**: Serializes bursts of changes per feature, retries transient DDC/CI errors and glitched readbacks, and strips PowerShell/Electron wrapper noise from UI notices.
 - **Hardware Diagnostics**: Includes a read-only probe script (`npm run probe`) plus **Config folder** and **Copy diagnostics** actions in **Settings → About**.
@@ -36,6 +37,7 @@ Repository: [https://github.com/matrostik/deskkit](https://github.com/matrostik/
 | System volume sync | Yes (`windows-audio-listener.ps1`) | Yes (volume polling + `mac-media-keys` fallback) |
 | Global shortcuts | Yes | Yes |
 | Windows key lock | Yes | No |
+| Layout fix | Yes | No |
 | Launch at login | Yes | Yes |
 
 ## Prerequisites
@@ -78,10 +80,11 @@ npm start
 
 ### Window Layout
 
-The side rail on the left switches between three sections:
+The side rail on the left switches between these sections:
 
 - **Monitor**: The monitor's name, connection status, and controls. The refresh and gear buttons beside the name re-read the monitor and open **Monitor settings**.
 - **Gaming** (Windows): The Windows key lock.
+- **Keyboard** (Windows): The layout fix.
 - **Settings**: Settings for DeskKit itself. **Settings…** in the tray menu opens this too.
 
 ### Monitor
@@ -122,6 +125,25 @@ Open from the gear button beside the monitor's name:
 - **When to block**: `Full-screen apps` (default) or `Always`. Full-screen video also counts as a full-screen app. For windowed games, use `Always`.
 - The lock may not work while an app running as administrator is in front, unless DeskKit also runs as administrator. Some anti-cheat systems may object to keyboard hooks, so check your game's rules.
 
+### Keyboard (Windows)
+
+- **Fix wrong keyboard layout**: Turns the layout fix on or off (off by default) and shows whether it is paused.
+- **Fix automatically after Space**: On by default. When off, only the hotkey changes text.
+- **Pause in full-screen apps**: On by default. The hotkey is off there too.
+- **Languages**: Which of your installed languages take part. Windows' own spell checker decides what is a word, so a language without a Windows dictionary works only with the hotkey. Chinese, Japanese and Korean are not supported.
+- **Undo or convert hotkey**: `Ctrl+Alt+Space` (default) or `Pause`. Right after a fix, it brings your text back, and that word is left alone until the layout fix restarts. Otherwise it converts the last word to your next language; press it again to go on to the one after.
+- **Paused apps**: Apps where text is not fixed automatically. Terminals, code editors and password managers are listed at first. The hotkey still works there.
+
+A word is fixed only if it has at least 4 letters, is not a word in the current language, and is a word in exactly one of the others. Up to three words just before it are fixed too if they fit. The first word you type may be changed even if it is also a word in the current language: `we need` typed in Hebrew starts with a real Hebrew word.
+
+**Privacy**: While the layout fix is on, a helper process sees every key press. It keeps the last few words in memory only, never writes or sends them anywhere, and does nothing in password fields. Of a word whose fix you undo, it remembers only a fingerprint.
+
+**Limits**:
+- Enter and Tab do not fix the word before them.
+- Words typed with a dead key (such as `'` on *US-International*) are left alone.
+- It does not work in apps running as administrator, unless DeskKit also runs as administrator.
+- Some antivirus or anti-cheat software may object to a program that reads and sends key presses.
+
 ### App Settings
 
 1. **General**:
@@ -149,6 +171,18 @@ Run the automated test suite with Node's built-in test runner:
 
 ```bash
 npm test
+```
+
+On Windows with English (US), Hebrew and Ukrainian layouts, this also checks the layout fix with real key presses. It opens a small window and types into it for about 30 seconds, so do not use the keyboard or mouse meanwhile:
+
+```bash
+powershell -NoProfile -STA -ExecutionPolicy Bypass -File tests/manual/layout-fix-window.ps1
+```
+
+If a word is not fixed, turn off the layout fix in DeskKit and run this instead. It prints the reason after each word, but never the word:
+
+```bash
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/manual/layout-fix-trace.ps1
 ```
 
 ## Building for Distribution
@@ -190,12 +224,19 @@ npm run dist:mac
 │   ├── mac-media-keys.swift    # macOS keyboard volume key listener (CGEvent tap)
 │   ├── probe-volume.ps1        # Read-only Windows DDC/CI probe script
 │   ├── windows-audio-listener.ps1 # Windows system volume/mute sync listener
-│   ├── windows-key-lock.ps1    # Windows key blocking helper (low-level keyboard hook)
+│   ├── windows-foreground.cs   # Full-screen app check shared by the keyboard helpers
+│   ├── windows-layout-fix.ps1  # Layout fix helper: input and output
+│   ├── windows-layout-fix.cs   # Layout fix helper: keyboard hook, text replacement & layout switching
+│   ├── windows-layout-decider.cs # Decides whether a word was typed in the wrong layout
+│   ├── windows-typing-buffer.cs # Remembers the last few words typed
+│   ├── windows-key-lock.ps1    # Windows key blocking helper: input and output
+│   ├── windows-key-lock.cs     # Windows key blocking helper: low-level keyboard hook
 │   └── windows-volume.ps1      # Windows DDC/CI monitor control script (dxva2.dll)
 ├── src/                        # Electron application source
 │   ├── backend.js              # Unified platform backend interface & capability checks
 │   ├── errors.js               # Error message sanitization for UI notices
 │   ├── index.html              # Application markup & tabbed settings UI
+│   ├── layout-fix.js           # Layout fix configuration & states
 │   ├── level-control.js        # Shared volume, brightness, and contrast card controller
 │   ├── macos.js                # macOS m1ddc bridge & display matching
 │   ├── main.js                 # Electron main process, tray, IPC & legacy settings migration
@@ -210,7 +251,8 @@ npm run dist:mac
 │   ├── style.css               # Tactile instrument light/dark theme stylesheet
 │   ├── sync.js                 # OS audio sync & macOS media key integration
 │   ├── volume.js               # Level/volume calculations and clamping
-│   ├── win-key-lock.js         # Windows key lock helper lifecycle & status
+│   ├── win-key-lock.js         # Windows key lock configuration & states
+│   ├── windows-helper.js       # Starts, restarts & reports on a PowerShell helper
 │   └── windows.js              # Windows PowerShell DDC/CI helper bridge
 ├── tests/                      # Automated unit & integration tests (node:test)
 └── vendor/

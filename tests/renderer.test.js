@@ -26,7 +26,7 @@ async function loadRenderer({ brightnessError = null, contrastError = null, inpu
   const settingsTabs = names => ({ tabs: names.map(tab => element({ tab })), panes: names.map(name => element({}, `pane-${name}`)) });
   const monitorSettings = settingsTabs(['monitor-general', 'steps', 'ports', 'shortcuts']);
   const appSettings = settingsTabs(['general', 'about']);
-  const railButtons = ['monitor', 'gaming', 'settings'].map(section => element({ section }));
+  const railButtons = ['monitor', 'gaming', 'keyboard', 'settings'].map(section => element({ section }));
   const documentListeners = {};
   const portEnableCbs = [15, 16, 17, 18].map(pId => element({ portId: String(pId) }));
   const portNameInputs = [15, 16, 17, 18].map(pId => element({ portId: String(pId) }));
@@ -137,15 +137,96 @@ test('Windows key lock controls are hidden where it is not supported', async () 
   assert.equal(ui.get('#rail-gaming').hidden, true);
 });
 
+const LANGUAGES = [
+  { tag: 'en', name: 'English', hasDictionary: true },
+  { tag: 'he', name: 'Hebrew', hasDictionary: false }
+];
+const texts = node => [node.textContent, ...node.children.flatMap(texts)].filter(Boolean);
+
+test('the Keyboard section shows the live state and the installed languages', async () => {
+  const ui = await loadRenderer({ capabilities: { layoutFix: true } });
+  const languages = ui.get('#layout-fix-languages');
+  const hint = ui.get('#layout-fix-languages-hint');
+  const state = () => ui.get('#layout-fix-status').textContent;
+  assert.equal(ui.get('#rail-keyboard').hidden, false);
+  assert.equal(state(), 'Off');
+  assert.match(hint.textContent, /Turn on Layout fix/);
+
+  ui.push('layout-fix-changed', { state: 'paused', error: null, app: 'Code.exe', languages: LANGUAGES });
+  assert.equal(state(), 'Paused in Code.exe');
+  assert.deepEqual(languages.children.map(texts), [['English'], ['Hebrew', 'Hotkey only: Windows has no dictionary for it']]);
+  const rows = languages.children;
+  ui.push('layout-fix-changed', { state: 'active', error: null, app: '', languages: LANGUAGES });
+  assert.equal(state(), 'On');
+  assert.equal(languages.children, rows, 'unchanged rows keep the focus');
+
+  const hebrew = languages.children[1].children[1];
+  hebrew.checked = false;
+  await hebrew.listeners.change();
+  assert.deepEqual(ui.settingPatches, [{ layoutFixExcludedLanguages: ['he'] }]);
+  assert.match(hint.textContent, /at least two/);
+  ui.push('layout-fix-changed', { state: 'error', error: 'It broke' });
+  assert.equal(state(), 'It broke');
+});
+
+test('paused apps can be added and removed, and a refused name stays in the box', async () => {
+  const ui = await loadRenderer({ capabilities: { layoutFix: true }, initialSettings: { layoutFixPausedApps: ['A.exe'] } });
+  const box = ui.get('#layout-fix-app-name');
+  const list = ui.get('#layout-fix-apps');
+  const submit = () => ui.get('#layout-fix-add-app').listeners.submit({ preventDefault() {} });
+  box.value = '  ';
+  await submit();
+  box.value = ' Slack ';
+  await submit();
+  assert.equal(box.value, '');
+  assert.deepEqual(list.children.map(row => texts(row)[0]), ['A.exe', 'Slack.exe']);
+  await list.children[0].children[1].listeners.click();
+  assert.deepEqual(ui.settingPatches, [{ layoutFixPausedApps: ['A.exe', 'Slack.exe'] }, { layoutFixPausedApps: ['Slack.exe'] }]);
+
+  ui.failSave();
+  box.value = 'other';
+  await submit();
+  assert.equal(box.value, 'other');
+  assert.equal(ui.get('#settings-notice').hidden, false);
+});
+
+test('quick changes to a list do not overwrite each other', async () => {
+  const ui = await loadRenderer({ capabilities: { layoutFix: true }, initialSettings: { layoutFixPausedApps: ['A.exe', 'B.exe', 'C.exe'] } });
+  const [first, second] = ui.get('#layout-fix-apps').children;
+  await Promise.all([first.children[1].listeners.click(), second.children[1].listeners.click()]);
+  assert.deepEqual(ui.settingPatches.at(-1), { layoutFixPausedApps: ['C.exe'] });
+});
+
+test('a stored language tag in another case is the same language', async () => {
+  const ui = await loadRenderer({ capabilities: { layoutFix: true }, initialSettings: { layoutFixExcludedLanguages: ['HE'] } });
+  ui.push('layout-fix-changed', { state: 'active', error: null, app: '', languages: LANGUAGES });
+  const hebrew = ui.get('#layout-fix-languages').children[1].children[1];
+  assert.equal(hebrew.checked, false);
+  hebrew.checked = true;
+  await hebrew.listeners.change();
+  assert.deepEqual(ui.settingPatches, [{ layoutFixExcludedLanguages: [] }]);
+});
+
+test('the Keyboard section opens from the tray only where it is supported', async () => {
+  const ui = await loadRenderer({ capabilities: { layoutFix: true } });
+  ui.push('open-settings', 'keyboard');
+  assert.deepEqual(visibleViews(ui), ['keyboard-view']);
+  assert.deepEqual(currentSections(ui), ['keyboard']);
+  const mac = await loadRenderer();
+  assert.equal(mac.get('#rail-keyboard').hidden, true);
+  mac.push('open-settings', 'keyboard');
+  assert.deepEqual(visibleViews(mac), ['settings-view']);
+});
+
 // The views that are showing, and the rail section marked as current.
-const VIEW_IDS = ['main-view', 'monitor-settings-view', 'gaming-view', 'settings-view'];
+const VIEW_IDS = ['main-view', 'monitor-settings-view', 'gaming-view', 'keyboard-view', 'settings-view'];
 const visibleViews = ui => VIEW_IDS.filter(id => !ui.get(`#${id}`).hidden);
 const currentSections = ui => ui.railButtons.filter(button => button.attributes['aria-current'] === 'page').map(button => button.dataset.section);
 
 test('side rail shows one section at a time', async () => {
   const ui = await loadRenderer({ capabilities: { winKeyLock: true } });
   assert.equal(ui.get('#rail-gaming').hidden, false);
-  const [monitor, gaming, settings] = ui.railButtons;
+  const [monitor, gaming, , settings] = ui.railButtons;
   for (const [button, view] of [[gaming, 'gaming-view'], [settings, 'settings-view'], [monitor, 'main-view']]) {
     button.click();
     assert.deepEqual(visibleViews(ui), [view]);

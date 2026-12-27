@@ -2,12 +2,14 @@
 const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, nativeTheme, globalShortcut, dialog, shell, clipboard } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
+const { isDeepStrictEqual } = require('node:util');
 const { FEATURES } = require('./operations');
 const { createMonitorBackend } = require('./backend');
 const { createMonitorController } = require('./monitor-controller');
 const { createOsAudioSync } = require('./sync');
 const { createShortcuts } = require('./shortcuts');
 const { createWinKeyLock } = require('./win-key-lock');
+const { createLayoutFix } = require('./layout-fix');
 const { createSettingsStore, migrateLegacySettings, validatePatch } = require('./settings');
 
 const APP_NAME = 'DeskKit';
@@ -165,6 +167,25 @@ function applyWinKeyLock(settings) {
 }
 
 // ---------------------------------------------------------------------------
+// Layout fix
+// ---------------------------------------------------------------------------
+
+const layoutFix = createLayoutFix({
+  onChange: status => sendToWindow('layout-fix-changed', status)
+});
+
+function layoutFixConfig(settings) {
+  return {
+    enabled: settings.layoutFixEnabled,
+    automatic: settings.layoutFixAutomatic,
+    pauseFullscreen: settings.layoutFixPauseFullscreen,
+    hotkey: settings.layoutFixHotkey,
+    excludedLanguages: settings.layoutFixExcludedLanguages,
+    pausedApps: settings.layoutFixPausedApps
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Settings
 // ---------------------------------------------------------------------------
 
@@ -195,6 +216,8 @@ function applySettings(previous, next) {
   }
 
   if (WIN_KEY_LOCK_SETTINGS.some(key => previous[key] !== next[key])) applyWinKeyLock(next);
+
+  if (!isDeepStrictEqual(layoutFixConfig(previous), layoutFixConfig(next))) layoutFix.apply(layoutFixConfig(next));
 
   const settings = Object.keys(corrections).length ? settingsStore.update(corrections) : next;
   return { settings, error: errors.join(' ') || null };
@@ -251,6 +274,7 @@ function initSettings() {
     if (shortcuts.notice()) console.error(shortcuts.notice());
     if (settings.syncOsVolume) startOsSync();
     applyWinKeyLock(settings);
+    layoutFix.apply(layoutFixConfig(settings));
   }
   return settings;
 }
@@ -308,6 +332,21 @@ function gamingTrayItems(settings) {
   ];
 }
 
+function keyboardTrayItems(settings) {
+  if (!layoutFix.supported) return [];
+  return [
+    { type: 'separator' },
+    { label: 'Keyboard', enabled: false },
+    {
+      label: 'Fix wrong keyboard layout',
+      type: 'checkbox',
+      checked: settings.layoutFixEnabled,
+      click: item => changeSettingFromTray({ layoutFixEnabled: item.checked })
+    },
+    { label: 'Open Keyboard', click: () => openSectionFromTray('keyboard') }
+  ];
+}
+
 function buildTrayMenu() {
   if (!tray) return;
   const settings = settingsStore.get();
@@ -329,6 +368,7 @@ function buildTrayMenu() {
     },
     { label: 'Monitor settings…', click: () => openSectionFromTray('monitorSettings') },
     ...gamingTrayItems(settings),
+    ...keyboardTrayItems(settings),
     { type: 'separator' },
     { label: 'Appearance', submenu: radioSubmenu('theme', THEME_OPTIONS, settings.theme) },
     { label: 'Settings…', click: () => openSectionFromTray('settings') },
@@ -391,7 +431,8 @@ function registerAppHandlers() {
     settings: settingsStore.get(),
     shortcutNotice: shortcuts.notice(),
     winKeyLock: winKeyLock.status(),
-    capabilities: { launchAtLogin: loginItemSupported(), winKeyLock: winKeyLock.supported, ...backend.capabilities }
+    layoutFix: layoutFix.status(),
+    capabilities: { launchAtLogin: loginItemSupported(), winKeyLock: winKeyLock.supported, layoutFix: layoutFix.supported, ...backend.capabilities }
   }));
   ipcMain.handle('settings-set', (_event, patch) => updateSettings(patch));
 
@@ -404,7 +445,7 @@ function registerAppHandlers() {
     platform: process.platform,
     arch: process.arch,
     backend: backend.name,
-    capabilities: { winKeyLock: winKeyLock.supported, ...backend.capabilities },
+    capabilities: { winKeyLock: winKeyLock.supported, layoutFix: layoutFix.supported, ...backend.capabilities },
     targetDisplay: 'LG UltraWide 49WQ95C',
     repository: APP_REPOSITORY,
     userDataPath: app.getPath('userData')
@@ -499,5 +540,6 @@ app.on('window-all-closed', () => app.quit());
 app.on('will-quit', () => {
   stopOsSync();
   winKeyLock.stop();
+  layoutFix.stop();
   globalShortcut.unregisterAll();
 });

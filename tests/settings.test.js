@@ -38,6 +38,32 @@ test('Windows key lock is off by default and accepts only known choices', () => 
   assert.throws(() => validatePatch({ winKeyLockWhen: 'never' }), /Invalid winKeyLockWhen/);
 });
 
+test('layout fix is off by default and accepts only known choices', () => {
+  const { layoutFixEnabled, layoutFixAutomatic, layoutFixHotkey } = normalize({ layoutFixHotkey: 'f1', layoutFixAutomatic: 'no' });
+  assert.deepEqual({ layoutFixEnabled, layoutFixAutomatic, layoutFixHotkey }, { layoutFixEnabled: false, layoutFixAutomatic: true, layoutFixHotkey: 'ctrl-alt-space' });
+  assert.throws(() => validatePatch({ layoutFixHotkey: 'f1' }), /Invalid layoutFixHotkey/);
+});
+
+test('stored paused apps are cleaned up, and an emptied list stays empty', () => {
+  assert.deepEqual(normalize({ layoutFixPausedApps: ['A.exe', 'a.EXE', 'no', 5, null, 'C:\\x.exe', 'Ж.exe'] }).layoutFixPausedApps, ['A.exe', 'Ж.exe']);
+  assert.deepEqual(normalize({ layoutFixPausedApps: [] }).layoutFixPausedApps, []);
+  assert.deepEqual(normalize({ layoutFixPausedApps: 'A.exe' }).layoutFixPausedApps, normalize().layoutFixPausedApps);
+  assert.equal(normalize({ layoutFixPausedApps: Array.from({ length: 500 }, (_, i) => `${i}.exe`) }).layoutFixPausedApps.length, 100);
+});
+
+test('a paused app or language that cannot be right is refused with a reason', () => {
+  const patch = { layoutFixPausedApps: ['A.exe'], layoutFixExcludedLanguages: ['he', 'sr-Latn'] };
+  assert.deepEqual(validatePatch(patch), patch);
+  assert.throws(() => validatePatch({ layoutFixPausedApps: ['A'] }), /"A" is not an app name/);
+  assert.throws(() => validatePatch({ layoutFixPausedApps: ['..\\A.exe'] }), /is not an app name/);
+  assert.throws(() => validatePatch({ layoutFixPausedApps: ['A.exe', 'a.exe'] }), /a\.exe is already in the list/);
+  assert.throws(() => validatePatch({ layoutFixPausedApps: 'A.exe' }), /Invalid value/);
+  assert.throws(() => validatePatch({ layoutFixPausedApps: Array.from({ length: 101 }, (_, i) => `${i}.exe`) }), /list is full/);
+  // The length comes first, so a huge list is refused without looking at each name.
+  assert.throws(() => validatePatch({ layoutFixPausedApps: new Array(1e6).fill(5) }), /list is full/);
+  assert.throws(() => validatePatch({ layoutFixExcludedLanguages: ['he brew'] }), /is not a language/);
+});
+
 test('ports and shortcuts validation and normalization', () => {
   assert.deepEqual(normalize({}).ports, DEFAULT_PORTS);
   assert.deepEqual(normalize({}).shortcuts, DEFAULT_SHORTCUTS);

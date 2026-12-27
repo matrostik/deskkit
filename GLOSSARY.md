@@ -55,3 +55,7 @@ _Avoid_: Port change, KVM switch
 **Windows key lock**:
 Stopping the chosen Windows keys from reaching the computer. While on it is either armed (waiting for a full-screen app) or blocking.
 _Avoid_: Game mode, Win lock
+
+**Layout fix**:
+Replacing text typed in the wrong keyboard layout with what those keys mean in the right one, and switching to it. While on it is either active or paused.
+_Avoid_: Auto-correct, language switcher
