@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
 try {
-    $sources = 'windows-foreground.cs', 'windows-layout-decider.cs', 'windows-layout-fix.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
+    $sources = 'windows-foreground.cs', 'windows-layout-decider.cs', 'windows-typing-buffer.cs', 'windows-layout-fix.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
     Add-Type -Path $sources -ReferencedAssemblies System.Core, System.Windows.Forms, UIAutomationClient, UIAutomationTypes, WindowsBase -ErrorAction Stop
     while ($true) {
         $line = [Console]::ReadLine()

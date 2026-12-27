@@ -100,23 +100,38 @@ public static class LayoutDecider {
     }
 
     // `words` are the latest words, oldest first; the last one was just finished. `startsTyping` says that nothing was
-    // typed before the first. `others` has one layout for each other language. Returns null to leave the text alone.
+    // typed before the first. `others` has one layout for each other language. Returns null to leave the text alone, and
+    // says why in `reason`, without quoting the text.
     public static LayoutFixPlan Decide(IList<TypedWord> words, bool startsTyping, LanguageLayout current,
-                                       IList<LanguageLayout> others, ICollection<string> ignoredWords) {
+                                       IList<LanguageLayout> others, ICollection<string> ignoredWords, out string reason) {
+        reason = "no dictionary for this language";
         if (words.Count == 0 || !current.HasDictionary) return null;
         TypedWord last = words[words.Count - 1];
         string shown = OnScreen(last, current);
-        if (string.IsNullOrEmpty(shown) || last.Forced || ignoredWords.Contains(shown) || HasDigit(shown)) return null;
+        reason = "unknown text";
+        if (string.IsNullOrEmpty(shown) || HasDigit(shown)) return null;
+        reason = "undone or converted with the hotkey before";
+        if (last.Forced || ignoredWords.Contains(shown)) return null;
+        reason = "already a word";
         if (IsWordIn(current, shown)) return null;
 
+        reason = "no match";
         LanguageLayout target = null;
         foreach (LanguageLayout other in others) {
             string text = Intended(last, other);
-            if (text == null || text == shown || CountLetters(Core(text)) < MinLetters || !IsWordIn(other, text)) continue;
-            if (target != null) return null; // A word in two languages: no way to tell which was meant.
+            if (text == null || text == shown || !IsWordIn(other, text)) continue;
+            if (CountLetters(Core(text)) < MinLetters) {
+                reason = "too short";
+                continue;
+            }
+            if (target != null) {
+                reason = "more than one match";
+                return null; // A word in two languages: no way to tell which was meant.
+            }
             target = other;
         }
         if (target == null) return null;
+        reason = "fixed";
 
         var plan = new LayoutFixPlan { From = current, To = target, OldText = shown, NewText = Intended(last, target), Word = shown, WordCount = 1 };
         AddEarlierWords(plan, words, startsTyping, ignoredWords);

@@ -32,6 +32,8 @@ public class LayoutFixWindow : Form {
         StartPosition = FormStartPosition.CenterScreen;
         Size = new Size(500, 160);
         Controls.Add(box);
+        // A multiline TextBox does not do this by itself.
+        box.KeyDown += (sender, e) => { if (e.Control && e.KeyCode == System.Windows.Forms.Keys.A) box.SelectAll(); };
     }
 
     private static void Raw(int scan, bool up, bool extended) {
@@ -41,12 +43,16 @@ public class LayoutFixWindow : Form {
 
     private bool InFront() { return GetForegroundWindow() == (IntPtr)Invoke(new Func<IntPtr>(() => Handle)); }
 
-    // `{H}` is the hotkey (Ctrl+Alt+Space), `<` is Backspace, `|` is a pause. Capitals hold Shift.
+    // `{H}` is the hotkey (Ctrl+Alt+Space), `<` is Backspace, `^` is Ctrl+A, `|` is a pause. Capitals hold Shift.
     private void Type(string keys, int delay) {
         for (int i = 0; i < keys.Length; i++) {
             if (!InFront()) throw new Exception("the test window lost focus");
             char c = keys[i];
             if (c == '|') { Thread.Sleep(400); continue; }
+            if (c == '^') {
+                Raw(0x1D, false, false); Raw(0x1E, false, false); Raw(0x1E, true, false); Raw(0x1D, true, false);
+                continue;
+            }
             if (c == '{') {
                 Raw(0x1D, false, false); Raw(0x38, false, false); Raw(0x39, false, false); Raw(0x39, true, false); Raw(0x38, true, false); Raw(0x1D, true, false);
                 i += 2; Thread.Sleep(400); continue;
@@ -95,6 +101,8 @@ public class LayoutFixWindow : Form {
             Case("typing on, 40 ms per key", He, "hello world again ", 40, "hello world again ", "0409");
             Case("typing on, 15 ms per key", He, "hello world again ", 15, "hello world again ", "0409");
             Case("backspace inside the word", En, "ghbx<dsn ", 40, "привіт ", "0422");
+            Case("cleared with Backspace first", En, "jr<<<<<<ghbdsn ", 40, "привіт ", "0422");
+            Case("cleared with Ctrl+A and Backspace first", En, "jr ^<ghbdsn ", 40, "привіт ", "0422");
             Case("undo", En, "ghbdsn |{H}", 40, "ghbdsn ", "0409");
             Case("undone word is not fixed again", En, "ghbdsn ", 40, "ghbdsn ", "0409");
             Case("hotkey converts and cycles back", En, "src|{H}{H}{H}", 40, "src", "0409");

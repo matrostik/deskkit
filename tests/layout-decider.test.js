@@ -1,8 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const path = require('node:path');
-const { spawnSync } = require('node:child_process');
-const { powershellPath } = require('../src/powershell');
+const { runLayoutHarness } = require('./helpers/layout-harness');
 
 // The same keys in each layout, including those that are letters in one and punctuation in another.
 const MAPS = {
@@ -40,18 +38,18 @@ const CASES = [
   asTyped('capitals are kept', 'en', 'Ghbdsn', 'uk|Ghbdsn|Привіт'),
   asTyped('a word in capitals is looked up in lower case', 'en', 'GHBDSN', 'uk|GHBDSN|ПРИВІТ'),
 
-  asTyped('a correct word is left alone', 'en', 'hello', 'none'),
-  asTyped('an unknown word is left alone', 'en', 'kubectl', 'none'),
-  wrongLayout('זה', 'he', 'en', 'none', { name: 'a short word alone is left alone' }),
-  asTyped('a word with a digit is left alone', 'en', 'ghbdsn1', 'none'),
-  asTyped('a word in two other languages is left alone', 'en', 'ghbdsn', 'none', { extra: { he: convert('ghbdsn', 'en', 'he') } }),
-  asTyped('an undone word is left alone', 'en', 'ghbdsn', 'none', { ignored: 'ghbdsn' }),
-  asTyped('a word converted by hotkey is left alone', 'en', 'ghbdsn', 'none', { mark: 'forced' }),
-  asTyped('a word of uncertain length is left alone', 'en', 'ghbdsn', 'none', { mark: 'unknown' }),
-  asTyped('a dead key makes the length uncertain', 'en', "pyf'", 'none', { deadKeys: "'" }),
+  asTyped('a correct word is left alone', 'en', 'hello', 'none: already a word'),
+  asTyped('an unknown word is left alone', 'en', 'kubectl', 'none: no match'),
+  wrongLayout('זה', 'he', 'en', 'none: too short', { name: 'a short word alone is left alone' }),
+  asTyped('a word with a digit is left alone', 'en', 'ghbdsn1', 'none: unknown text'),
+  asTyped('a word in two other languages is left alone', 'en', 'ghbdsn', 'none: more than one match', { extra: { he: convert('ghbdsn', 'en', 'he') } }),
+  asTyped('an undone word is left alone', 'en', 'ghbdsn', 'none: undone or converted with the hotkey before', { ignored: 'ghbdsn' }),
+  asTyped('a word converted by hotkey is left alone', 'en', 'ghbdsn', 'none: undone or converted with the hotkey before', { mark: 'forced' }),
+  asTyped('a word of uncertain length is left alone', 'en', 'ghbdsn', 'none: unknown text', { mark: 'unknown' }),
+  asTyped('a dead key makes the length uncertain', 'en', "pyf'", 'none: unknown text', { deadKeys: "'" }),
   asTyped('an apostrophe key on an ordinary layout does not', 'en', "pyf'", "uk|pyf'|знає"),
-  asTyped('no fix from a language without a dictionary', 'en', 'ghbdsn', 'none', { without: 'en' }),
-  asTyped('no fix to a language without a dictionary', 'en', 'ghbdsn', 'none', { without: 'uk' }),
+  asTyped('no fix from a language without a dictionary', 'en', 'ghbdsn', 'none: no dictionary for this language', { without: 'en' }),
+  asTyped('no fix to a language without a dictionary', 'en', 'ghbdsn', 'none: no match', { without: 'uk' }),
 
   wrongLayout('we need', 'en', 'he', undefined, { name: 'a short word before it is fixed too' }),
   wrongLayout('to need', 'en', 'he', undefined, { name: 'a word in both languages is fixed if typing began with it' }),
@@ -60,7 +58,7 @@ const CASES = [
   asTyped('at most three earlier words are fixed', 'en', 'z z z z [jxe', 'uk|z z z [jxe|я я я хочу'),
 
   asTyped('the hotkey converts any word', 'en', 'src', 'he|src|דרב', { mark: 'convert' }),
-  asTyped('the hotkey cannot convert a dead key', 'en', "do'", 'none', { mark: 'convert', deadKeys: "'" })
+  asTyped('the hotkey cannot convert a dead key', 'en', "do'", 'none: not convertible', { mark: 'convert', deadKeys: "'" })
 ];
 
 function toHarnessCase({ layout, typed, startsTyping = true, ignored = '', mark = '', deadKeys = '', without, extra = {} }) {
@@ -72,17 +70,8 @@ function toHarnessCase({ layout, typed, startsTyping = true, ignored = '', mark 
   };
 }
 
-// PowerShell takes most of the time to start, so it decides every case in one run.
-function runHarness() {
-  const input = JSON.stringify(CASES.map(toHarnessCase)).replace(/[\u0080-\uffff]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
-  const script = path.join(__dirname, 'helpers', 'layout-decider-harness.ps1');
-  const result = spawnSync(powershellPath(), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script], { input, encoding: 'utf8', windowsHide: true });
-  assert.equal(result.status, 0, result.stderr);
-  return JSON.parse(result.stdout);
-}
-
 test('layout decider', { skip: process.platform !== 'win32' && 'needs Windows PowerShell' }, async t => {
-  const results = runHarness();
+  const results = runLayoutHarness(CASES.map(toHarnessCase));
   assert.equal(results.length, CASES.length);
   for (const [index, { name, expected }] of CASES.entries()) {
     await t.test(name, () => assert.equal(results[index], expected));

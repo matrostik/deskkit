@@ -173,10 +173,16 @@ Run the automated test suite with Node's built-in test runner:
 npm test
 ```
 
-On Windows with English (US), Hebrew and Ukrainian layouts, this also checks the layout fix with real key presses. It opens a small window and types into it for about 20 seconds, so do not use the keyboard or mouse meanwhile:
+On Windows with English (US), Hebrew and Ukrainian layouts, this also checks the layout fix with real key presses. It opens a small window and types into it for about 25 seconds, so do not use the keyboard or mouse meanwhile:
 
 ```bash
 powershell -NoProfile -STA -ExecutionPolicy Bypass -File tests/manual/layout-fix-window.ps1
+```
+
+If a word is not fixed, turn off the layout fix in DeskKit and run this instead. It prints the reason after each word, but never the word:
+
+```bash
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/manual/layout-fix-trace.ps1
 ```
 
 ## Building for Distribution
@@ -222,6 +228,7 @@ npm run dist:mac
 │   ├── windows-layout-fix.ps1  # Layout fix helper: input and output
 │   ├── windows-layout-fix.cs   # Layout fix helper: keyboard hook, text replacement & layout switching
 │   ├── windows-layout-decider.cs # Decides whether a word was typed in the wrong layout
+│   ├── windows-typing-buffer.cs # Remembers the last few words typed
 │   ├── windows-key-lock.ps1    # Windows key blocking helper: input and output
 │   ├── windows-key-lock.cs     # Windows key blocking helper: low-level keyboard hook
 │   └── windows-volume.ps1      # Windows DDC/CI monitor control script (dxva2.dll)

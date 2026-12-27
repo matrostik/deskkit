@@ -32,7 +32,6 @@ public static class LayoutFix {
     private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 
     private static readonly IntPtr OwnInput = (IntPtr)0x444B4C46; // Marks the keys this helper sends.
-    private const int MAX_WORD_KEYS = 64;
     private const int POLL_MS = 500;
     private const int HOOK_REFRESH_MS = 30000; // Windows silently drops a hook that once answered too slowly.
     private const int LAYOUT_SWITCH_TIMEOUT_MS = 200;
@@ -94,8 +93,11 @@ public static class LayoutFix {
 
     // Only for the test harness, which can only type with injected keys.
     public static bool AcceptInjectedKeys;
+    // Only for tests/manual/layout-fix-trace.ps1: print why each word was or was not fixed, but never the word.
+    public static bool Trace;
 
     private static volatile Settings settings;
+    private static volatile bool isPaused;
     private static readonly HookProc callback = OnKey; // Held here so it is never garbage collected.
     private static readonly AutoResetEvent typed = new AutoResetEvent(false);
     private static readonly BlockingJobs jobs = new BlockingJobs();
@@ -104,14 +106,13 @@ public static class LayoutFix {
 
     // Everything below is guarded by `gate`, which no thread may hold while waiting for another program.
     private static readonly object gate = new object();
-    private static readonly List<TypedWord> earlier = new List<TypedWord>(); // Finished words, each followed by one space.
-    private static TypedWord current = new TypedWord();
-    private static bool startsTyping = true; // Nothing was typed before earlier[0], or before `current` if there is none.
+    private static readonly TypingBuffer typing = new TypingBuffer();
     private static Place place;
     private static int version;      // Changes with every recorded key.
     private static int session;      // Changes when recording starts over.
     private static int checkedVersion = -1;
     private static LayoutFixPlan verdict; // What Space should do, if checkedVersion == version.
+    private static string verdictReason;
     private static int trustedSession = -1; // The last session known not to be in a password field.
     private static LastFix lastFix;  // Set until the next key press, so the hotkey can undo it.
     private static bool hotkeyPending;
@@ -203,7 +204,10 @@ public static class LayoutFix {
         bool isForeign = (info.Flags & LLKHF_INJECTED) != 0 && !AcceptInjectedKeys;
         if (isForeign) {
             // Another program typed this, so the text before the caret is unknown.
-            if (isDown) StartOver();
+            if (isDown) {
+                StartOver();
+                WriteTrace("keys sent by another program");
+            }
             return false;
         }
         var key = new TypedKey(info.ScanCode, IsDown(VK_SHIFT), (GetKeyState(VK_CAPITAL) & 1) != 0);
@@ -220,7 +224,10 @@ public static class LayoutFix {
         Place now = CurrentPlace();
         if (!now.Equals(place)) StartOver();
         place = now;
-        if (info.Key == VK_SPACE && !IsDown(VK_CONTROL) && !IsDown(VK_MENU) && !IsWinDown() && StartAutomaticJob()) return true;
+        if (info.Key == VK_SPACE && !IsDown(VK_CONTROL) && !IsDown(VK_MENU) && !IsWinDown()) {
+            WriteTrace(DescribeWord());
+            if (StartAutomaticJob()) return true;
+        }
         Record(info, key);
         typed.Set();
         return false;
@@ -233,24 +240,23 @@ public static class LayoutFix {
         return (key >= VK_LSHIFT && key <= VK_RMENU) || (key >= VK_SHIFT && key <= VK_MENU) || key == VK_LWIN || key == VK_RWIN || key == VK_CAPITAL || key == VK_NUMLOCK;
     }
 
-    // Keep `earlier`, `current` and the rest in step with one key press that reaches the app.
+    // Keep `typing` and the rest in step with one key press that reaches the app.
     private static void Record(KBDLLHOOKSTRUCT info, TypedKey key) {
         version++;
         lastFix = null;
         bool control = IsDown(VK_CONTROL), alt = IsDown(VK_MENU);
         if (control && alt) {
-            current.Unknown = true; // AltGr may type a character.
+            typing.AddUnknown(); // AltGr may type a character.
         } else if (control || alt || IsWinDown()) {
             StartOver();
         } else if (info.Key == VK_SPACE) {
-            FinishWord();
+            typing.Space();
         } else if (info.Key == VK_BACK) {
-            EraseKey();
-        } else if ((info.Key >= VK_NUMPAD0 && info.Key <= VK_DIVIDE)) {
-            current.Unknown = true;
+            typing.Erase();
+        } else if (info.Key >= VK_NUMPAD0 && info.Key <= VK_DIVIDE) {
+            typing.AddUnknown();
         } else if (IsCharacterKey(info)) {
-            current.Keys.Add(key);
-            if (current.Keys.Count > MAX_WORD_KEYS) current.Unknown = true;
+            typing.AddKey(key);
         } else {
             StartOver(); // Enter, Tab, arrows and so on
         }
@@ -264,40 +270,25 @@ public static class LayoutFix {
     }
 
     private static void StartOver() {
-        earlier.Clear();
-        current = new TypedWord();
-        startsTyping = true;
+        typing.StartOver();
         lastFix = null;
         hotkeyPending = false;
         version++;
         session++;
     }
 
-    private static void FinishWord() {
-        if (current.Unknown || current.Keys.Count == 0) {
-            // Unknown text or a second space: nothing before this point can be replaced safely.
-            earlier.Clear();
-            startsTyping = false;
-        } else {
-            earlier.Add(current);
-            if (earlier.Count > LayoutDecider.MaxEarlierWords) {
-                earlier.RemoveAt(0);
-                startsTyping = false;
-            }
-        }
-        current = new TypedWord();
+    // Why Space will or will not fix the word before it.
+    private static string DescribeWord() {
+        if (isPaused) return "paused";
+        if (typing.Current.Unknown) return "unknown text";
+        if (typing.Current.Keys.Count == 0) return "no word before the space";
+        if (trustedSession != session) return "field not checked";
+        return checkedVersion == version ? verdictReason : "check not finished";
     }
 
-    private static void EraseKey() {
-        if (current.Unknown) return; // Still unknown until the next word.
-        if (current.Keys.Count > 0) {
-            current.Keys.RemoveAt(current.Keys.Count - 1);
-        } else if (earlier.Count > 0) {
-            current = earlier[earlier.Count - 1];
-            earlier.RemoveAt(earlier.Count - 1);
-        } else {
-            current.Unknown = true; // Erased into older text: what is typed next may continue a word.
-        }
+    // Printed by another thread, because the hook must not wait for the console.
+    private static void WriteTrace(string reason) {
+        if (Trace) jobs.Add(() => WriteLine(DateTime.Now.ToString("HH:mm:ss ") + reason));
     }
 
     private static bool StartAutomaticJob() {
@@ -353,9 +344,9 @@ public static class LayoutFix {
     }
 
     private static Job ConvertJob() {
-        bool afterSpace = current.Keys.Count == 0;
-        if (afterSpace && (earlier.Count == 0 || current.Unknown)) return null;
-        TypedWord word = afterSpace ? earlier[earlier.Count - 1] : current;
+        bool afterSpace = typing.Current.Keys.Count == 0;
+        if (afterSpace && (typing.LastFinished == null || typing.Current.Unknown)) return null;
+        TypedWord word = afterSpace ? typing.LastFinished : typing.Current;
         InstalledLayout[] layouts = Layouts.InUse(place.Layout, settings.ExcludedLanguages);
         int from = Array.FindIndex(layouts, layout => layout.Handle == place.Layout);
         if (from < 0 || layouts.Length < 2) return null;
@@ -426,22 +417,16 @@ public static class LayoutFix {
         } else {
             place.Layout = ((InstalledLayout)job.Plan.To).Handle;
             if (job.ByHotkey) {
-                (job.EndsWithSpace ? earlier[earlier.Count - 1] : current).Forced = true;
-                KeepLastWords(job.EndsWithSpace ? 1 : 0);
+                // Words before the converted ones are still in the old layout.
+                (job.EndsWithSpace ? typing.LastFinished : typing.Current).Forced = true;
+                typing.KeepLastWords(job.EndsWithSpace ? 1 : 0);
             } else if (!job.IsUndo) {
-                FinishWord();
-                KeepLastWords(job.Plan.WordCount);
+                typing.Space();
+                typing.KeepLastWords(job.Plan.WordCount);
             }
         }
         version++;
         lastFix = job.IsUndo || job.ByHotkey ? null : new LastFix { Plan = job.Plan };
-    }
-
-    // Words before the converted ones are still in the old layout.
-    private static void KeepLastWords(int count) {
-        if (earlier.Count <= count) return;
-        earlier.RemoveRange(0, earlier.Count - count);
-        startsTyping = false;
     }
 
     private static void ReleaseHeldKeys() {
@@ -505,6 +490,7 @@ public static class LayoutFix {
             Settings now = settings;
             bool isGame = now.PauseFullscreen && ForegroundApp.IsFullscreen();
             bool paused = isGame || now.PausedApps.Contains(app);
+            isPaused = paused;
             // Leave full-screen apps entirely alone: no questions about their fields, and so no hotkey either.
             if (!isGame) CheckTyping(now, paused);
 
@@ -521,16 +507,15 @@ public static class LayoutFix {
         int checking, checkingSession;
         bool trusted, startsHere;
         Place where;
-        var words = new List<TypedWord>();
+        List<TypedWord> words;
         lock (gate) {
-            if (holding || current.Keys.Count == 0 || checkedVersion == version) return;
+            if (holding || typing.Current.Keys.Count == 0 || checkedVersion == version) return;
             checking = version;
             checkingSession = session;
             trusted = trustedSession == session;
-            startsHere = startsTyping;
+            startsHere = typing.StartsTyping;
             where = place;
-            foreach (TypedWord word in earlier) words.Add(word.Copy());
-            words.Add(current.Copy());
+            words = typing.CopyWords();
         }
         if (!trusted) {
             bool? isPassword = PasswordFields.IsFocused(where.Focus);
@@ -542,14 +527,16 @@ public static class LayoutFix {
             }
         }
         LayoutFixPlan next = null;
+        string reason = "automatic fixing is off, or this language is";
         if (now.Automatic && !paused) {
             InstalledLayout[] layouts = Layouts.InUse(where.Layout, now.ExcludedLanguages);
             InstalledLayout from = layouts.FirstOrDefault(layout => layout.Handle == where.Layout);
-            if (from != null) next = LayoutDecider.Decide(words, startsHere, from, layouts.Where(layout => layout != from).ToArray(), IgnoredWords());
+            if (from != null) next = LayoutDecider.Decide(words, startsHere, from, layouts.Where(layout => layout != from).ToArray(), IgnoredWords(), out reason);
         }
         lock (gate) {
             if (version != checking) return;
             verdict = next;
+            verdictReason = reason;
             checkedVersion = checking;
         }
     }
