@@ -26,6 +26,7 @@ const monitorSettingsOpen = $('#monitor-settings-open');
 const monitorSettingsBack = $('#monitor-settings-back');
 const railButtons = $$('.rail-btn');
 const railGaming = $('#rail-gaming');
+const railKeyboard = $('#rail-keyboard');
 const railSettings = $('#rail-settings');
 const settingsNotice = $('#settings-notice');
 const themeRadios = $$('input[name="theme"]');
@@ -33,6 +34,10 @@ const defaultTabRadios = $$('input[name="defaultMainTab"]');
 const winKeyLockToggle = $('#win-key-lock-toggle');
 const winKeyLockKeyRadios = $$('input[name="winKeyLockKeys"]');
 const winKeyLockWhenRadios = $$('input[name="winKeyLockWhen"]');
+const layoutFixHotkeyRadios = $$('input[name="layoutFixHotkey"]');
+const layoutFixLanguages = $('#layout-fix-languages');
+const layoutFixApps = $('#layout-fix-apps');
+const layoutFixAppName = $('#layout-fix-app-name');
 const settingSwitches = $$('.switch[data-setting]');
 const stepInputs = $$('.step-input[data-setting]');
 
@@ -55,9 +60,10 @@ let currentInput = null;
 let inputBusy = false;
 let inputConnected = false;
 let settings = null;
-let capabilities = { launchAtLogin: false, mute: false, power: false, winKeyLock: false }; // Until the main process reports them.
+let capabilities = { launchAtLogin: false, mute: false, power: false, winKeyLock: false, layoutFix: false }; // Until the main process reports them.
 let shortcutNotice = null;
 let winKeyLock = null; // { state, error } from the main process
+let layoutFix = null; // { state, error, app, languages } from the main process
 let appInfo = null;
 
 // ---------------------------------------------------------------------------
@@ -417,6 +423,112 @@ window.monitor.onWinKeyLockChanged(next => {
 });
 
 // ---------------------------------------------------------------------------
+// Layout fix
+// ---------------------------------------------------------------------------
+
+function layoutFixText() {
+  switch (layoutFix?.state) {
+    case 'starting': return 'Starting…';
+    case 'active': return settings.layoutFixAutomatic ? 'On' : 'On, with the hotkey only';
+    case 'paused': return `Paused in ${layoutFix.app || 'this app'}`;
+    case 'error': return layoutFix.error;
+    default: return 'Off';
+  }
+}
+
+function languageRow({ tag, name, hasDictionary }) {
+  const row = document.createElement('label');
+  row.className = 'toggle-row';
+  const text = document.createElement('span');
+  text.className = 'toggle-text';
+  const title = document.createElement('span');
+  title.className = 'toggle-title';
+  title.textContent = name;
+  text.append(title);
+  if (!hasDictionary) {
+    const note = document.createElement('span');
+    note.className = 'toggle-desc';
+    note.textContent = 'Hotkey only: Windows has no dictionary for it';
+    text.append(note);
+  }
+  const input = document.createElement('input');
+  input.type = 'checkbox';
+  input.className = 'switch';
+  input.setAttribute('role', 'switch');
+  input.checked = !settings.layoutFixExcludedLanguages.includes(tag);
+  input.addEventListener('change', () => {
+    const others = settings.layoutFixExcludedLanguages.filter(other => other !== tag);
+    return saveSetting({ layoutFixExcludedLanguages: input.checked ? others : [...others, tag] }, input);
+  });
+  row.append(text, input);
+  return row;
+}
+
+function languagesHint(languages) {
+  if (!languages.length) return settings.layoutFixEnabled ? '' : 'Turn on Layout fix to see your languages.';
+  const included = languages.filter(({ tag }) => !settings.layoutFixExcludedLanguages.includes(tag));
+  return included.length < 2 ? 'Layout fix needs at least two languages.' : '';
+}
+
+function pausedAppRow(app) {
+  const row = document.createElement('li');
+  row.className = 'app-row';
+  const name = document.createElement('span');
+  name.className = 'app-name';
+  name.textContent = app;
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'app-btn';
+  remove.textContent = 'Remove';
+  remove.setAttribute('aria-label', `Remove ${app}`);
+  remove.addEventListener('click', async () => {
+    await saveSetting({ layoutFixPausedApps: settings.layoutFixPausedApps.filter(other => other !== app) }, remove);
+    layoutFixAppName.focus({ preventScroll: true }); // The button is gone.
+  });
+  row.append(name, remove);
+  return row;
+}
+
+// Rebuild a list only when what it shows has changed, so the focus stays where it is.
+function renderList(container, content, createRow, items) {
+  const key = JSON.stringify(content);
+  if (container.dataset.content === key) return;
+  container.dataset.content = key;
+  container.replaceChildren(...items.map(createRow));
+}
+
+function renderLayoutFix() {
+  const supported = !!capabilities.layoutFix;
+  railKeyboard.hidden = !supported;
+  if (!supported || !settings) return;
+
+  const languages = layoutFix?.languages || [];
+  const apps = settings.layoutFixPausedApps;
+  $('#layout-fix-status').textContent = layoutFixText();
+  $('#layout-fix-languages-hint').textContent = languagesHint(languages);
+  renderList(layoutFixLanguages, [languages, settings.layoutFixExcludedLanguages], languageRow, languages);
+  renderList(layoutFixApps, apps, pausedAppRow, apps);
+  layoutFixHotkeyRadios.forEach(radio => { radio.checked = radio.value === settings.layoutFixHotkey; });
+}
+
+layoutFixHotkeyRadios.forEach(radio => radio.addEventListener('change', () => {
+  if (radio.checked) saveSetting({ layoutFixHotkey: radio.value });
+}));
+
+$('#layout-fix-add-app').addEventListener('submit', async event => {
+  event.preventDefault();
+  const typed = layoutFixAppName.value.trim();
+  if (!typed) return;
+  const app = /\.exe$/i.test(typed) ? typed : `${typed}.exe`;
+  if (await saveSetting({ layoutFixPausedApps: [...settings.layoutFixPausedApps, app] })) layoutFixAppName.value = '';
+});
+
+window.monitor.onLayoutFixChanged(next => {
+  layoutFix = next;
+  renderLayoutFix();
+});
+
+// ---------------------------------------------------------------------------
 // Settings
 // ---------------------------------------------------------------------------
 
@@ -452,6 +564,7 @@ function renderSettings() {
   levelControls.forEach(control => control.labelSteps());
   syncThemeToggle();
   renderWinKeyLock();
+  renderLayoutFix();
 
   // Render Port Configuration in Settings & Main view
   if (settings.ports) {
@@ -494,6 +607,7 @@ function renderSettings() {
   renderFooter();
 }
 
+// Returns whether the settings were saved.
 async function saveSetting(patch, control) {
   const wasDisabled = control?.disabled;
   if (control) control.disabled = true;
@@ -501,8 +615,10 @@ async function saveSetting(patch, control) {
     const result = await window.monitor.setSettings(patch);
     ({ settings, shortcutNotice } = result);
     showNotice(settingsNotice, result.error);
+    return true;
   } catch (error) {
     showNotice(settingsNotice, formatError(error, 'Could not save settings.'));
+    return false;
   } finally {
     if (control) control.disabled = wasDisabled;
     renderSettings();
@@ -579,6 +695,7 @@ const VIEWS = {
   monitor: { element: mainView, section: 'monitor' },
   monitorSettings: { element: $('#monitor-settings-view'), section: 'monitor' },
   gaming: { element: $('#gaming-view'), section: 'gaming' },
+  keyboard: { element: $('#keyboard-view'), section: 'keyboard' },
   settings: { element: $('#settings-view'), section: 'settings' }
 };
 let currentView = 'monitor';
@@ -612,6 +729,9 @@ window.monitor.onOpenSettings(section => {
   else if (section === 'gaming' && capabilities.winKeyLock) {
     showView('gaming');
     railGaming.focus({ preventScroll: true });
+  } else if (section === 'keyboard' && capabilities.layoutFix) {
+    showView('keyboard');
+    railKeyboard.focus({ preventScroll: true });
   } else if (section === 'monitor') {
     showView('monitor');
   } else {
@@ -627,7 +747,7 @@ document.addEventListener('keydown', e => {
 
 async function loadSettings() {
   try {
-    ({ settings, capabilities, shortcutNotice, winKeyLock } = await window.monitor.getSettings());
+    ({ settings, capabilities, shortcutNotice, winKeyLock, layoutFix } = await window.monitor.getSettings());
     syncInputControls();
     if (standbyBtn && !capabilities.power) standbyBtn.title = NOT_AVAILABLE;
     if (!capabilities.mute) muteButton.title = speakerIconBtn.title = NOT_AVAILABLE;
@@ -654,6 +774,7 @@ function formatSupportedFeatures(caps) {
   if (caps?.mute) features.push('Mute');
   if (caps?.power) features.push('Power');
   if (caps?.winKeyLock) features.push('Windows key lock');
+  if (caps?.layoutFix) features.push('Layout fix');
   return features.join(', ');
 }
 

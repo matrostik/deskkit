@@ -6,6 +6,14 @@ const THEMES = Object.freeze(['system', 'light', 'dark']);
 const MAIN_TABS = Object.freeze(['all', 'audio', 'picture', 'inputs']);
 const WIN_KEY_LOCK_KEYS = Object.freeze(['left', 'right', 'both']);
 const WIN_KEY_LOCK_WHEN = Object.freeze(['fullscreen', 'always']);
+const LAYOUT_FIX_HOTKEYS = Object.freeze(['ctrl-alt-space', 'pause']);
+
+// Apps full of words that are in no dictionary, and password managers.
+const DEFAULT_PAUSED_APPS = Object.freeze([
+  'WindowsTerminal.exe', 'powershell.exe', 'pwsh.exe', 'cmd.exe',
+  'Code.exe', 'Cursor.exe', 'devenv.exe', 'idea64.exe', 'pycharm64.exe', 'webstorm64.exe', 'rider64.exe',
+  'KeePass.exe', 'KeePassXC.exe', '1Password.exe', 'Bitwarden.exe'
+]);
 
 const DEFAULT_PORTS = Object.freeze({
   15: Object.freeze({ enabled: true, label: 'DisplayPort 1' }),
@@ -31,6 +39,12 @@ const DEFAULTS = Object.freeze({
   winKeyLockEnabled: false,
   winKeyLockKeys: 'left',
   winKeyLockWhen: 'fullscreen',
+  layoutFixEnabled: false,
+  layoutFixAutomatic: true,
+  layoutFixPauseFullscreen: true,
+  layoutFixHotkey: 'ctrl-alt-space',
+  layoutFixExcludedLanguages: Object.freeze([]),
+  layoutFixPausedApps: DEFAULT_PAUSED_APPS,
   volumeStep: 1,
   largeVolumeStep: 5,
   shortcutVolumeStep: 2,
@@ -43,13 +57,22 @@ const DEFAULTS = Object.freeze({
   shortcuts: DEFAULT_SHORTCUTS
 });
 
-const BOOLEAN_KEYS = ['launchAtLogin', 'startHidden', 'shortcutsEnabled', 'syncOsVolume', 'winKeyLockEnabled'];
+const BOOLEAN_KEYS = [
+  'launchAtLogin', 'startHidden', 'shortcutsEnabled', 'syncOsVolume', 'winKeyLockEnabled',
+  'layoutFixEnabled', 'layoutFixAutomatic', 'layoutFixPauseFullscreen'
+];
 // Settings that hold one of a fixed list of values.
 const CHOICES = Object.freeze({
   theme: THEMES,
   defaultMainTab: MAIN_TABS,
   winKeyLockKeys: WIN_KEY_LOCK_KEYS,
-  winKeyLockWhen: WIN_KEY_LOCK_WHEN
+  winKeyLockWhen: WIN_KEY_LOCK_WHEN,
+  layoutFixHotkey: LAYOUT_FIX_HOTKEYS
+});
+// Settings that hold a list of names. Names that differ only in case count as the same.
+const LISTS = Object.freeze({
+  layoutFixExcludedLanguages: { pattern: /^[a-z]{2,8}(-[a-z0-9]{1,8})*$/i, maxLength: 50, problem: 'is not a language' },
+  layoutFixPausedApps: { pattern: /^[^\\/:*?"<>|\x00-\x1f]{1,120}\.exe$/i, maxLength: 100, problem: 'is not an app name such as Code.exe' }
 });
 const STEP_KEYS = [
   'volumeStep', 'largeVolumeStep', 'shortcutVolumeStep',
@@ -59,6 +82,24 @@ const STEP_KEYS = [
 const MIN_STEP = 1;
 const MAX_STEP = 100;
 const isValidStep = value => Number.isInteger(value) && value >= MIN_STEP && value <= MAX_STEP;
+
+const isValidName = (key, name) => typeof name === 'string' && LISTS[key].pattern.test(name);
+const isRepeated = (name, index, list) => list.findIndex(other => other.toLowerCase() === name.toLowerCase()) !== index;
+
+function cleanList(key, source) {
+  if (!Array.isArray(source)) return [...DEFAULTS[key]];
+  return source.filter(name => isValidName(key, name)).filter((...args) => !isRepeated(...args)).slice(0, LISTS[key].maxLength);
+}
+
+function validateList(key, value) {
+  if (!Array.isArray(value)) throw new TypeError(`Invalid value for ${key}`);
+  const invalid = value.find(name => !isValidName(key, name));
+  if (invalid !== undefined) throw new TypeError(`"${invalid}" ${LISTS[key].problem}.`);
+  const repeated = value.find(isRepeated);
+  if (repeated !== undefined) throw new TypeError(`${repeated} is already in the list.`);
+  if (value.length > LISTS[key].maxLength) throw new TypeError(`The list is full (${LISTS[key].maxLength} at most).`);
+  return [...value];
+}
 
 function clonePorts(source) {
   const ports = {};
@@ -98,6 +139,7 @@ function normalize(raw) {
   for (const key of STEP_KEYS) {
     if (isValidStep(source[key])) result[key] = source[key];
   }
+  for (const key of Object.keys(LISTS)) result[key] = cleanList(key, source[key]);
   return result;
 }
 
@@ -112,6 +154,9 @@ function validatePatch(patch) {
       if (typeof value !== 'boolean') throw new TypeError(`Invalid value for ${key}`);
     } else if (STEP_KEYS.includes(key)) {
       if (!isValidStep(value)) throw new TypeError(`Invalid value for ${key}: use a whole percentage from ${MIN_STEP} to ${MAX_STEP}`);
+    } else if (Object.hasOwn(LISTS, key)) {
+      clean[key] = validateList(key, value);
+      continue;
     } else if (key === 'ports') {
       if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('Invalid ports update');
       const cleanPorts = {};
@@ -206,6 +251,7 @@ function createSettingsStore({ file, fsImpl = fs } = {}) {
   function get() {
     return {
       ...current,
+      ...Object.fromEntries(Object.keys(LISTS).map(key => [key, [...current[key]]])),
       ports: clonePorts(current.ports),
       shortcuts: cloneShortcuts(current.shortcuts)
     };
@@ -229,6 +275,7 @@ module.exports = {
   MAIN_TABS,
   WIN_KEY_LOCK_KEYS,
   WIN_KEY_LOCK_WHEN,
+  LAYOUT_FIX_HOTKEYS,
   normalize,
   validatePatch,
   migrateLegacySettings,

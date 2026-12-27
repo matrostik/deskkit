@@ -1,6 +1,7 @@
 'use strict';
 const { spawn } = require('node:child_process');
 const path = require('node:path');
+const { isDeepStrictEqual } = require('node:util');
 const { powershellPath } = require('./powershell');
 
 const SCRIPTS_DIR = path.join(__dirname, '..', 'scripts');
@@ -37,7 +38,7 @@ function readMessages(stream, onMessage) {
 }
 
 /**
- * Run one helper process. `onState` gets each state it reports. `onEnd` gets the reason, once, if it fails
+ * Run one helper process. `onState` gets each state message. `onEnd` gets the reason, once, if it fails
  * or does not report a state in time. Neither is called after `kill()`.
  */
 function runHelper({ name, states, start, onState, onEnd, logError, setTimer, clearTimer }) {
@@ -65,7 +66,7 @@ function runHelper({ name, states, start, onState, onEnd, logError, setTimer, cl
       reportedError = message.message;
     } else if (message.type === 'state' && states.includes(message.state)) {
       clearTimer(deadline);
-      onState(message.state);
+      onState(message);
     }
   });
   helper.stderr.on('data', chunk => logError(`${name} helper:`, chunk.toString().trim()));
@@ -91,12 +92,13 @@ function runHelper({ name, states, start, onState, onEnd, logError, setTimer, cl
  * `name` is the feature's name as people see it. `states` are the states the script may report.
  * `apply(enabled, line)` starts, reconfigures or stops it; `line` is its CONFIG input line.
  * `status()` is { state, error }, where state is off, starting, error, or one of `states`.
- * `error` is safe to show.
+ * `error` is safe to show. While the script reports a state, `readDetails(message)` may add more to the status.
  */
 function createWindowsHelper({
   name,
   script,
   states,
+  readDetails = () => ({}),
   platform = process.platform,
   start = () => spawnScript(script),
   onChange = () => {},
@@ -112,9 +114,10 @@ function createWindowsHelper({
   let failures = 0;
   let current = { state: 'off', error: null };
 
-  function setStatus(state, error = null) {
-    if (current.state === state && current.error === error) return;
-    current = { state, error };
+  function setStatus(state, error = null, details = {}) {
+    const next = { state, error, ...details };
+    if (isDeepStrictEqual(next, current)) return;
+    current = next;
     onChange(status());
   }
 
@@ -134,7 +137,7 @@ function createWindowsHelper({
         logError,
         setTimer,
         clearTimer,
-        onState: state => setStatus(state),
+        onState: message => setStatus(message.state, null, readDetails(message)),
         onEnd: reason => {
           helper = null;
           if (now() - startedAt >= STABLE_RUN_MS) failures = 0;

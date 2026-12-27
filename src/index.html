@@ -54,6 +54,10 @@
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="5"/><path d="M6 12h4M8 10v4M15 13h.01M18 11h.01"/></svg>
           <span>Gaming</span>
         </button>
+        <button class="rail-btn" id="rail-keyboard" data-section="keyboard" aria-current="false" hidden>
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/></svg>
+          <span>Keyboard</span>
+        </button>
         <button class="rail-btn rail-end" id="rail-settings" data-section="settings" aria-current="false">
           <svg class="icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="3"/>
@@ -493,6 +497,75 @@
                 <div class="shortcut-hint-text" id="win-key-lock-hint"></div>
                 <div class="shortcut-hint-text">
                   While a key is blocked, its shortcuts (such as <code>Win+D</code>) do not work. Blocking stops when DeskKit quits.
+                </div>
+              </div>
+            </div>
+          </div>
+        </main>
+
+        <!-- Keyboard view -->
+        <main class="view" id="keyboard-view" aria-label="Keyboard" hidden>
+          <section class="device-strip">
+            <h1 class="device-name">Layout fix</h1>
+          </section>
+          <div class="settings-scroll">
+            <div class="settings-pane">
+              <div class="settings-group">
+                <div class="settings-list">
+                  <label class="toggle-row">
+                    <span class="toggle-text">
+                      <span class="toggle-title">Fix wrong keyboard layout</span>
+                      <span class="toggle-desc" id="layout-fix-status" role="status">Off</span>
+                    </span>
+                    <input type="checkbox" class="switch" role="switch" data-setting="layoutFixEnabled">
+                  </label>
+                  <label class="toggle-row">
+                    <span class="toggle-text">
+                      <span class="toggle-title">Fix automatically after Space</span>
+                      <span class="toggle-desc">When off, only the hotkey changes text</span>
+                    </span>
+                    <input type="checkbox" class="switch" role="switch" data-setting="layoutFixAutomatic">
+                  </label>
+                  <label class="toggle-row">
+                    <span class="toggle-text">
+                      <span class="toggle-title">Pause in full-screen apps</span>
+                      <span class="toggle-desc">Also turns off the hotkey there</span>
+                    </span>
+                    <input type="checkbox" class="switch" role="switch" data-setting="layoutFixPauseFullscreen">
+                  </label>
+                </div>
+                <div class="shortcut-hint-text">
+                  Replaces a word of 4 or more letters that only makes sense in another of your languages, and switches the keyboard to it.
+                  What you type stays on this computer and is never saved.
+                </div>
+              </div>
+
+              <div class="settings-group">
+                <div class="group-label">Languages</div>
+                <div class="settings-list" id="layout-fix-languages"></div>
+                <div class="shortcut-hint-text" id="layout-fix-languages-hint"></div>
+              </div>
+
+              <div class="settings-group">
+                <div class="group-label" id="layout-fix-hotkey-label">Undo or convert hotkey</div>
+                <div class="segmented segmented-2" role="radiogroup" aria-labelledby="layout-fix-hotkey-label">
+                  <label class="segment"><input type="radio" name="layoutFixHotkey" value="ctrl-alt-space"><span>Ctrl+Alt+Space</span></label>
+                  <label class="segment"><input type="radio" name="layoutFixHotkey" value="pause"><span>Pause</span></label>
+                </div>
+                <div class="shortcut-hint-text">
+                  Right after a fix, it brings your text back. Otherwise it converts the last word to your next language.
+                </div>
+              </div>
+
+              <div class="settings-group">
+                <div class="group-label" id="layout-fix-apps-label">Paused apps</div>
+                <ul class="app-list" id="layout-fix-apps" aria-labelledby="layout-fix-apps-label"></ul>
+                <form class="app-add" id="layout-fix-add-app">
+                  <input type="text" class="app-name-input" id="layout-fix-app-name" placeholder="app.exe" maxlength="124" spellcheck="false" autocomplete="off" aria-label="App to pause in">
+                  <button type="submit" class="app-btn">Add</button>
+                </form>
+                <div class="shortcut-hint-text">
+                  Text is not fixed automatically in these apps. The hotkey still works.
                 </div>
               </div>
             </div>

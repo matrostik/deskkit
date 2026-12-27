@@ -24,7 +24,7 @@ function element(dataset = {}, id = '') {
     focus() {},
     click() { if (this.listeners.click) return this.listeners.click(); },
     querySelector(sel) { return sel === 'span' ? childSpan : null; },
-    replaceChildren() { this.children = []; },
+    replaceChildren(...children) { this.children = children; },
     append(...children) { this.children.push(...children); }
   };
 }
