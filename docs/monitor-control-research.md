@@ -1,5 +1,7 @@
 # LG monitor speaker control: research
 
+> **Implementation status update (2026-12-28):** This memo records the original pre-implementation research from 2026-11-04. DeskKit `v0.4.0` has since shipped Windows (`dxva2`) and macOS Apple Silicon (`m1ddc`) backends covering Volume (`0x62`), Brightness (`0x10`), Contrast (`0x12`), and Input switching (`0x60`), plus Windows-only Mute (`0x8D`) and Standby/Power (`0xD6`), System volume sync (Windows audio listener; macOS volume polling + `mac-media-keys` fallback), ad-hoc macOS signing (`local.deskkit.app`) for privacy permissions, Windows key lock (Windows), and Layout fix (Windows & macOS). See [README.md](../README.md) and [application-plan.md](application-plan.md) for current support and remaining hardware validation.
+
 Researched 2026-11-04. Scope: controlling the built-in speaker volume of the **LG 49WQ95C-W**, confirmed by the user, from Windows and macOS. The user has **one monitor and an M1 Mac**, with an intended M4 or M5 replacement. Target Apple Silicon for the first release; Intel details below are background, not required implementation scope. Firmware, exact Mac model/OS and connection mapping remain unconfirmed. Test the M1 now and repeat hardware acceptance on the selected replacement; architecture alone does not guarantee every port/OS control path.
 
 Model-specific update: LG's [49WQ95C-W product page](https://www.lg.com/us/monitors/lg-49wq95c-w-ultrawide-monitor) documents built-in speakers and HDMI/DisplayPort/USB-C connections, plus PBP/PIP and KVM features. Its [model support page](https://www.lg.com/us/support/product/lg-49WQ95C-W.AUS) lists Windows and macOS OnScreen Control downloads. No model-specific third-party VCP volume compatibility was established by this search. The earlier 49WL95C reports below concern different hardware and must not be used as evidence that this user's monitor works or fails.
@@ -98,4 +100,6 @@ These are design judgments, not claims from the cited projects:
 
 ## Remaining uncertainty
 
-The model is confirmed as LG 49WQ95C-W; its transport and DDC volume behavior have not been validated. No monitor-control writes were made, and no Windows or Mac hardware test was performed for this research. No public LG per-model VCP matrix was found. The strongest next step is a short diagnostic experiment on the actual hardware, then implementation against that confirmed path.
+As of the original 2026-11-04 research, the model was confirmed as LG 49WQ95C-W and its transport and DDC volume behavior had not yet been validated. No monitor-control writes were made, and no Windows or Mac hardware test was performed for that research. No public LG per-model VCP matrix was found.
+
+**Still unvalidated as of 2026-12-28:** exact KCEVE model and host-to-port wiring, bidirectional built-in KVM/USB handoff acceptance, macOS hardware mute (`0x8D`) and standby/power (`0xD6`) support, and acceptance on any future M4/M5 Mac replacement. Current shipped features and platform support are documented in [README.md](../README.md) and [application-plan.md](application-plan.md).

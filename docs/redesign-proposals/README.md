@@ -1,5 +1,7 @@
 # DeskKit UI Redesign Proposals (Generated via Stitch)
 
+> **Historical note:** These proposals were created before DeskKit added the v0.3/v0.4 side-rail layout (**Monitor**, **Gaming**, **Keyboard**, **Settings**) and separate **Monitor settings** / **App settings** views. See [README.md](../../README.md) for the current application UI.
+
 This directory contains high-fidelity redesign concepts and interactive prototypes for **DeskKit**, generated using Google Stitch under the project `projects/6316834483884914335` (**Monitron App Redesign**).
 
 To avoid the ubiquitous "dark slate with cyan glow" look, we created **three distinct visual aesthetics** across five screen concepts:
