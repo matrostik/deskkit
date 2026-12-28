@@ -67,7 +67,7 @@ npm run build:mac
 
 If macOS blocks keyboard volume keys on an HDMI output without system volume, allow **DeskKit** in **System Settings → Privacy & Security → Input Monitoring**. The keys start working as soon as you allow it. DeskKit is not signed with a developer certificate, so macOS forgets this permission whenever you install a new build, even if the switch still looks on: remove DeskKit from the list with **–** and add it again.
 
-The layout fix needs **DeskKit** in **System Settings → Privacy & Security → Accessibility**. Until you allow it, the Keyboard section says it is waiting for permission, and it starts working as soon as you do.
+The layout fix needs **DeskKit** in **System Settings → Privacy & Security → Accessibility**. On macOS 27.3 and later that list is only for assistive apps, so use **System & App Protection Override** instead: click **+**, choose DeskKit, and pick **Override System Protections**. **Choose Apps** is not enough, because it does not let DeskKit see or send key presses. macOS no longer asks by itself, so add DeskKit there by hand. Until you allow it, the Keyboard section says it is waiting for permission, and it starts working as soon as you do.
 
 ## Usage
 
@@ -144,7 +144,7 @@ A word is fixed only if it has at least 4 letters, is not a word in the current 
 - Enter and Tab do not fix the word before them.
 - Words typed with a dead key (such as `'` on *US-International*) are left alone.
 - On Windows, it does not work in apps running as administrator, unless DeskKit also runs as administrator.
-- On macOS, it needs the Accessibility permission. DeskKit builds are not signed with a stable identity yet, so macOS may ask for it again after you reinstall DeskKit.
+- On macOS, it needs the Accessibility permission (System & App Protection Override on macOS 27.3 and later). Each DeskKit build has a new signature, so after you install a new build, remove DeskKit from that list with **–** and add it again.
 - Some antivirus or anti-cheat software may object to a program that reads and sends key presses.
 
 ### App Settings
@@ -219,7 +219,7 @@ npx electron-builder --win --dir --x64
 npm run dist:mac
 ```
 
-*Note: Binaries are unsigned by default until signing certificates are configured in `package.json`.*
+*Note: macOS builds are signed ad hoc (`"identity": "-"`), so the app is signed as `local.deskkit.app` and macOS matches its privacy permissions to it. Without that, the app keeps Electron's own signature, and permissions granted to DeskKit never apply. There is no Developer ID certificate, so builds are not notarized. Windows binaries are unsigned.*
 
 ## Project Structure
 

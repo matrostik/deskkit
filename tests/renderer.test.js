@@ -213,7 +213,7 @@ test('macOS: the Keyboard section offers macOS hotkeys, app names and the permis
   assert.deepEqual(ui.settingPatches, [{ layoutFixHotkey: 'option-shift-space' }, { layoutFixPausedApps: ['Terminal', 'Visual Studio Code'] }]);
 
   ui.push('layout-fix-changed', { state: 'blocked', error: null, app: '', languages: [] });
-  assert.match(ui.get('#layout-fix-status').textContent, /Privacy & Security → Accessibility/);
+  assert.match(ui.get('#layout-fix-status').textContent, /Privacy & Security → System & App Protection Override/);
   ui.push('layout-fix-changed', { state: 'active', error: null, app: '', languages: LANGUAGES });
   assert.deepEqual(texts(ui.get('#layout-fix-languages').children[1]), ['Hebrew', 'Hotkey only: macOS has no dictionary for it']);
 });
