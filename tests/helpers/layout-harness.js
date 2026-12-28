@@ -22,13 +22,20 @@ function harnessSkipReason() {
 }
 
 // Compiling takes several seconds, so reuse the build until a source changes.
+// Test files run in parallel processes, so each builds to its own file and only a finished build takes the shared name.
 function swiftHarness() {
   const hash = crypto.createHash('sha256');
   for (const file of SWIFT_SOURCES) hash.update(fs.readFileSync(file));
   const binary = path.join(os.tmpdir(), `deskkit-layout-harness-${hash.digest('hex').slice(0, 16)}`);
   if (fs.existsSync(binary)) return binary;
-  const build = spawnSync('swiftc', ['-parse-as-library', '-o', binary, ...SWIFT_SOURCES], { encoding: 'utf8' });
-  assert.equal(build.status, 0, build.stderr);
+  const building = `${binary}.${process.pid}.tmp`;
+  try {
+    const build = spawnSync('swiftc', ['-parse-as-library', '-o', building, ...SWIFT_SOURCES], { encoding: 'utf8' });
+    assert.equal(build.status, 0, build.stderr);
+    fs.renameSync(building, binary);
+  } finally {
+    fs.rmSync(building, { force: true });
+  }
   return binary;
 }
 

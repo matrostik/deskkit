@@ -84,6 +84,22 @@ test('macOS: the layout fix has its own hotkeys and names apps as Finder does', 
   assert.deepEqual(mac.normalize({ layoutFixPausedApps: ['Slack', 'a/b', '', 'Код'] }).layoutFixPausedApps, ['Slack', 'Код']);
 });
 
+test('macOS: settings saved with the Windows paused apps get the macOS ones', () => {
+  const mac = createSettingsModel('darwin');
+  const windowsDefaults = [...createSettingsModel('win32').DEFAULTS.layoutFixPausedApps];
+  const macDefaults = [...mac.DEFAULTS.layoutFixPausedApps];
+
+  assert.deepEqual(mac.normalize({ layoutFixPausedApps: windowsDefaults }).layoutFixPausedApps, macDefaults);
+  assert.deepEqual(mac.normalize({ layoutFixPausedApps: windowsDefaults.reverse().map(app => app.toLowerCase()) }).layoutFixPausedApps, macDefaults);
+  // A list the user changed, or emptied, stays theirs.
+  assert.deepEqual(mac.normalize({ layoutFixPausedApps: [...windowsDefaults, 'Slack'] }).layoutFixPausedApps.at(-1), 'Slack');
+  assert.deepEqual(mac.normalize({ layoutFixPausedApps: windowsDefaults.slice(1) }).layoutFixPausedApps.length, windowsDefaults.length - 1);
+  assert.deepEqual(mac.normalize({ layoutFixPausedApps: [] }).layoutFixPausedApps, []);
+  // Windows keeps its own defaults.
+  const windows = createSettingsModel('win32');
+  assert.deepEqual(windows.normalize({ layoutFixPausedApps: windowsDefaults }).layoutFixPausedApps, windowsDefaults);
+});
+
 test('the Windows model is used on platforms other than macOS', () => {
   assert.deepEqual(createSettingsModel('linux').DEFAULTS, createSettingsModel('win32').DEFAULTS);
 });

@@ -71,6 +71,7 @@ private final class Job {
   var byHotkey = false
   var isUndo = false
   var endsWithSpace = false
+  var pressFlags: CGEventFlags = [] // Of the key the job took over, to give it back unchanged.
   var place = Place()
   var session = 0
 }
@@ -106,7 +107,11 @@ final class LayoutFix {
   // Everything below is guarded by `gate`, which no thread may hold while waiting for another program.
   private let gate = NSCondition()
   private var settings = LayoutFixSettings()
+  private var settingsVersion = 0
+  // The checker's latest look at the front app, which the tap must not ask WindowServer for itself.
   private var isPaused = false
+  private var pauseDecidedFor: pid_t = -1 // The app `isPaused` is about, under the current settings.
+  private var fullscreenPID: pid_t = 0
   private let typing = TypingBuffer()
   private var place = Place()
   private var version = 0          // Changes with every recorded key.
@@ -139,6 +144,8 @@ final class LayoutFix {
   private func configure(_ next: LayoutFixSettings) {
     gate.lock()
     settings = next
+    settingsVersion += 1
+    pauseDecidedFor = -1
     version += 1 // Any verdict was made under the old settings.
     gate.unlock()
     DispatchQueue.main.async { self.start() }
@@ -227,7 +234,7 @@ final class LayoutFix {
 
     let flags = event.flags
     if isHotkey(keyCode, flags), canUseHotkey() {
-      startHotkeyJob()
+      startHotkeyJob(flags)
       swallowedKeyUps.insert(keyCode)
       return true
     }
@@ -235,7 +242,7 @@ final class LayoutFix {
     if now != place { startOver() }
     place = now
     if keyCode == KeyCode.space && flags.isDisjoint(with: [.maskCommand, .maskControl, .maskAlternate]) {
-      if startAutomaticJob() {
+      if startAutomaticJob(flags) {
         swallowedKeyUps.insert(keyCode)
         return true
       }
@@ -251,9 +258,14 @@ final class LayoutFix {
     Place(appPID: NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0, sourceID: currentInputSourceID())
   }
 
-  // Asked at the moment of each press, because the app may have just entered full screen.
+  // From the checker, which looks again after every key, because asking WindowServer here would hold up typing.
   private func isOffInFullscreen() -> Bool {
-    settings.pauseFullscreen && ForegroundApp.isFullscreen(place.appPID)
+    settings.pauseFullscreen && fullscreenPID != 0 && fullscreenPID == place.appPID
+  }
+
+  // Until the checker has looked at this app under these settings, treat it as paused.
+  private func isPausedHere() -> Bool {
+    isPaused || pauseDecidedFor != place.appPID
   }
 
   // Keep `typing` and the rest in step with one key press that reaches the app.
@@ -288,7 +300,7 @@ final class LayoutFix {
 
   // Why Space will or will not fix the word before it.
   private func describeWord() -> String {
-    if isPaused { return "paused" }
+    if isPausedHere() { return "paused" }
     if typing.current.unknown { return "unknown text" }
     if typing.current.keys.isEmpty { return "no word before the space" }
     if trustedSession != session { return "field not checked" }
@@ -298,12 +310,13 @@ final class LayoutFix {
   private func isChecked() -> Bool { checkedVersion == version && trustedSession == session }
 
   // Returns whether the job takes over the Space: to fix the word, or to wait for a check that is almost done.
-  private func startAutomaticJob() -> Bool {
-    guard settings.automatic, !isPaused, !typing.current.unknown, typing.current.keys.count >= LayoutDecider.minLetters else { return false }
+  private func startAutomaticJob(_ flags: CGEventFlags) -> Bool {
+    guard settings.automatic, !isPausedHere(), !typing.current.unknown, typing.current.keys.count >= LayoutDecider.minLetters else { return false }
     if isChecked() && verdict == nil { return false }
     if isOffInFullscreen() { return false }
     let job = Job()
     job.endsWithSpace = true
+    job.pressFlags = flags
     job.place = place
     hold(job)
     return true
@@ -321,7 +334,14 @@ final class LayoutFix {
 
   // When there is nothing to undo or convert, the key belongs to the app.
   private func canUseHotkey() -> Bool {
-    trustedSession == session && (lastFix != nil || wordToConvert() != nil) && currentPlace() == place && !isOffInFullscreen()
+    guard trustedSession == session, currentPlace() == place, !isOffInFullscreen() else { return false }
+    return lastFix != nil || (wordToConvert() != nil && hasLayoutToConvertTo())
+  }
+
+  // Conversion goes from the current layout to the next language, so both must take part.
+  private func hasLayoutToConvertTo() -> Bool {
+    let inUse = layouts.inUse(current: place.sourceID, excluded: settings.excludedLanguages)
+    return inUse.count >= 2 && inUse.contains { $0.id == place.sourceID }
   }
 
   private func wordToConvert() -> TypedWord? {
@@ -329,7 +349,7 @@ final class LayoutFix {
     return typing.current.keys.isEmpty ? typing.lastFinished : typing.current
   }
 
-  private func startHotkeyJob() {
+  private func startHotkeyJob(_ flags: CGEventFlags) {
     let job: Job
     if let done = lastFix {
       job = Job()
@@ -342,6 +362,7 @@ final class LayoutFix {
       job.word = wordToConvert()?.copy()
       job.endsWithSpace = typing.current.keys.isEmpty
     }
+    job.pressFlags = flags
     job.place = place
     hold(job)
   }
@@ -356,8 +377,13 @@ final class LayoutFix {
 
   private func run(_ job: Job) {
     defer { releaseHeldKeys() }
-    guard let plan = makePlan(job), isTextInPlace(job) else {
-      if !job.byHotkey && !job.isUndo { typeSpace(job) }
+    guard let plan = makePlan(job) else {
+      // Nothing to do after all, so the app gets its key: the Space, or the hotkey, which may mean something there.
+      giveKeyBack(job)
+      return
+    }
+    guard isTextInPlace(job) else {
+      if !job.byHotkey && !job.isUndo { giveKeyBack(job) }
       return
     }
     job.plan = plan
@@ -392,28 +418,37 @@ final class LayoutFix {
     return LayoutDecider.convert(word, current: inUse[from], target: inUse[(from + 1) % inUse.count])
   }
 
-  // The last look before deleting anything: no click, focus change or password field since the key was pressed.
+  // The last look before deleting anything: no click, focus change, paused app or password field since the key was pressed.
+  // Apps that do not name their focused field compare as nil to nil; secure input still covers their password fields.
   private func isTextInPlace(_ job: Job) -> Bool {
-    guard onMain({ currentPlace() }) == job.place else { return false }
+    let (now, front) = onMain { (currentPlace(), ForegroundApp.current()) }
+    guard now == job.place else { return false }
     let field = FocusedField.element()
+    if FocusedField.isPassword(field) { return false } // The field may have turned secure since it was checked.
     gate.lock()
     defer { gate.unlock() }
+    let isAutomatic = !job.byHotkey && !job.isUndo
+    if isAutomatic && front?.isIn(settings.pausedApps) != false { return false }
     return session == job.session && trustedSession == session && FocusedField.isSame(field, trustedField)
   }
 
-  // Nothing to fix after all, so give the app the Space it is waiting for.
-  private func typeSpace(_ job: Job) {
+  // Posts the key the job took over, but only where it was typed: in another app it could do something unrelated.
+  private func giveKeyBack(_ job: Job) {
     let samePlace = onMain { currentPlace() } == job.place
     gate.lock()
-    if samePlace {
+    if !samePlace {
+      startOver()
+    } else if !job.byHotkey && !job.isUndo {
       typing.space()
       lastFix = nil
       version += 1
-    } else {
-      startOver()
     }
     gate.unlock()
-    post(press(KeyCode.space))
+    if samePlace {
+      post(press(KeyCode.space, flags: job.pressFlags))
+    } else {
+      writeTrace("the app changed, so the key was dropped")
+    }
   }
 
   private func replaceText(_ job: Job, _ plan: LayoutFixPlan) {
@@ -493,11 +528,11 @@ final class LayoutFix {
     return event
   }
 
-  private func press(_ keyCode: Int) -> [CGEvent] {
+  private func press(_ keyCode: Int, flags: CGEventFlags = []) -> [CGEvent] {
     let source = eventSource()
     return [true, false].compactMap { isDown in
       guard let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(keyCode), keyDown: isDown) else { return nil }
-      event.flags = []
+      event.flags = flags
       return mark(event)
     }
   }
@@ -528,11 +563,17 @@ final class LayoutFix {
       let app = onMain { ForegroundApp.current() }
       gate.lock()
       let now = settings
+      let nowVersion = settingsVersion
       gate.unlock()
-      let isGame = now.pauseFullscreen && app.map { ForegroundApp.isFullscreen($0.pid) } == true
+      let isFullscreen = app.map { ForegroundApp.isFullscreen($0.pid) } == true
+      let isGame = now.pauseFullscreen && isFullscreen
       let paused = isGame || app?.isIn(now.pausedApps) == true
       gate.lock()
-      isPaused = paused
+      fullscreenPID = isFullscreen ? app?.pid ?? 0 : 0
+      if settingsVersion == nowVersion {
+        isPaused = paused
+        pauseDecidedFor = app?.pid ?? 0
+      }
       gate.unlock()
       // Leave full-screen apps entirely alone: no questions about their fields, and so no hotkey either.
       if !isGame {
@@ -549,7 +590,8 @@ final class LayoutFix {
     }
   }
 
-  // The focus may have moved to a password field inside the same window, so ask again before using the text.
+  // The focus may have moved to another field in the same window without a click, such as a password field.
+  // The keys typed so far are in the old field, so start over rather than let Delete reach the new one.
   private func watchFocus() {
     gate.lock()
     let isTrusted = trustedSession == session
@@ -558,10 +600,10 @@ final class LayoutFix {
     guard isTrusted, !FocusedField.isSame(FocusedField.element(), expected) else { return }
     gate.lock()
     focusChanges += 1
-    trustedSession = -1
-    checkedVersion = -1
+    startOver()
     trustedField = nil
     gate.unlock()
+    writeTrace("the focus moved to another field")
   }
 
   private func checkTyping(_ now: LayoutFixSettings, paused: Bool) {

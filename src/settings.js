@@ -9,14 +9,15 @@ const WIN_KEY_LOCK_WHEN = Object.freeze(['fullscreen', 'always']);
 
 // The layout fix differs by platform: macOS has no Pause key, and uses Ctrl+Option+Space to switch input sources.
 // Paused apps are apps full of words that are in no dictionary, and password managers.
+const WINDOWS_PAUSED_APPS = Object.freeze([
+  'WindowsTerminal.exe', 'powershell.exe', 'pwsh.exe', 'cmd.exe',
+  'Code.exe', 'Cursor.exe', 'devenv.exe', 'idea64.exe', 'pycharm64.exe', 'webstorm64.exe', 'rider64.exe',
+  'KeePass.exe', 'KeePassXC.exe', '1Password.exe', 'Bitwarden.exe'
+]);
 const LAYOUT_FIX_PROFILES = Object.freeze({
   win32: Object.freeze({
     hotkeys: Object.freeze(['ctrl-alt-space', 'pause']),
-    pausedApps: Object.freeze([
-      'WindowsTerminal.exe', 'powershell.exe', 'pwsh.exe', 'cmd.exe',
-      'Code.exe', 'Cursor.exe', 'devenv.exe', 'idea64.exe', 'pycharm64.exe', 'webstorm64.exe', 'rider64.exe',
-      'KeePass.exe', 'KeePassXC.exe', '1Password.exe', 'Bitwarden.exe'
-    ]),
+    pausedApps: WINDOWS_PAUSED_APPS,
     appName: Object.freeze({ pattern: /^[^\\/:*?"<>|\x00-\x1f]{1,120}\.exe$/i, problem: 'is not an app name such as Code.exe' })
   }),
   darwin: Object.freeze({
@@ -26,6 +27,8 @@ const LAYOUT_FIX_PROFILES = Object.freeze({
       'Visual Studio Code', 'Cursor', 'Xcode', 'IntelliJ IDEA', 'PyCharm', 'WebStorm', 'Rider',
       'KeePassXC', '1Password', 'Bitwarden'
     ]),
+    // Before macOS had its own list, it used the Windows one, and settings files saved it.
+    replacesPausedApps: WINDOWS_PAUSED_APPS,
     // As the app is called in Finder or in its menu bar, such as Visual Studio Code or Code.
     appName: Object.freeze({ pattern: /^[^/:\x00-\x1f]{1,120}$/, problem: 'is not an app name such as Terminal' })
   })
@@ -155,15 +158,8 @@ function migrateLegacySettings({ targetFile, legacyFiles = [], fsImpl = fs } = {
   return false;
 }
 
-/**
- * Defaults, validation and storage of the settings on one platform. The module exports the one for this computer;
- * tests ask for others.
- */
-function createSettingsModel(platform = process.platform) {
-  const profile = layoutFixProfile(platform);
-  const LAYOUT_FIX_HOTKEYS = profile.hotkeys;
-
-  const DEFAULTS = Object.freeze({
+function buildDefaults(profile) {
+  return Object.freeze({
     theme: 'system',
     launchAtLogin: false,
     startHidden: false,
@@ -176,7 +172,7 @@ function createSettingsModel(platform = process.platform) {
     layoutFixEnabled: false,
     layoutFixAutomatic: true,
     layoutFixPauseFullscreen: true,
-    layoutFixHotkey: LAYOUT_FIX_HOTKEYS[0],
+    layoutFixHotkey: profile.hotkeys[0],
     layoutFixExcludedLanguages: Object.freeze([]),
     layoutFixPausedApps: profile.pausedApps,
     volumeStep: 1,
@@ -190,132 +186,162 @@ function createSettingsModel(platform = process.platform) {
     ports: DEFAULT_PORTS,
     shortcuts: DEFAULT_SHORTCUTS
   });
+}
 
-  // Settings that hold one of a fixed list of values.
-  const CHOICES = Object.freeze({
-    theme: THEMES,
-    defaultMainTab: MAIN_TABS,
-    winKeyLockKeys: WIN_KEY_LOCK_KEYS,
-    winKeyLockWhen: WIN_KEY_LOCK_WHEN,
-    layoutFixHotkey: LAYOUT_FIX_HOTKEYS
+// What differs between platforms: the defaults, and the values some settings may take.
+function settingsTables(platform) {
+  const profile = layoutFixProfile(platform);
+  return Object.freeze({
+    profile,
+    DEFAULTS: buildDefaults(profile),
+    // Settings that hold one of a fixed list of values.
+    CHOICES: Object.freeze({
+      theme: THEMES,
+      defaultMainTab: MAIN_TABS,
+      winKeyLockKeys: WIN_KEY_LOCK_KEYS,
+      winKeyLockWhen: WIN_KEY_LOCK_WHEN,
+      layoutFixHotkey: profile.hotkeys
+    }),
+    // Settings that hold a list of names. Names that differ only in case count as the same.
+    LISTS: Object.freeze({
+      layoutFixExcludedLanguages: { pattern: /^[a-z]{2,8}(-[a-z0-9]{1,8})*$/i, maxLength: 50, problem: 'is not a language' },
+      layoutFixPausedApps: { ...profile.appName, maxLength: 100 }
+    })
   });
-  // Settings that hold a list of names. Names that differ only in case count as the same.
-  const LISTS = Object.freeze({
-    layoutFixExcludedLanguages: { pattern: /^[a-z]{2,8}(-[a-z0-9]{1,8})*$/i, maxLength: 50, problem: 'is not a language' },
-    layoutFixPausedApps: { ...profile.appName, maxLength: 100 }
-  });
+}
 
-  const isValidName = (key, name) => typeof name === 'string' && LISTS[key].pattern.test(name);
+const isValidName = (tables, key, name) => typeof name === 'string' && tables.LISTS[key].pattern.test(name);
 
-  function cleanList(key, source) {
-    if (!Array.isArray(source)) return [...DEFAULTS[key]];
-    const names = new Map();
-    for (const name of source) {
-      if (names.size >= LISTS[key].maxLength) break;
-      if (isValidName(key, name) && !names.has(name.toLowerCase())) names.set(name.toLowerCase(), name);
+// Whether `names` is exactly the list this platform's defaults replace, in any order and case.
+function isReplacedList(replaced, names) {
+  if (!replaced || !Array.isArray(names) || names.length !== replaced.length) return false;
+  const wanted = new Set(replaced.map(name => name.toLowerCase()));
+  return names.every(name => typeof name === 'string' && wanted.delete(name.toLowerCase()));
+}
+
+function cleanList(tables, key, source) {
+  if (!Array.isArray(source)) return [...tables.DEFAULTS[key]];
+  if (key === 'layoutFixPausedApps' && isReplacedList(tables.profile.replacesPausedApps, source)) return [...tables.DEFAULTS[key]];
+  const names = new Map();
+  for (const name of source) {
+    if (names.size >= tables.LISTS[key].maxLength) break;
+    if (isValidName(tables, key, name) && !names.has(name.toLowerCase())) names.set(name.toLowerCase(), name);
+  }
+  return [...names.values()];
+}
+
+function validateList(tables, key, value) {
+  const { maxLength, problem } = tables.LISTS[key];
+  if (!Array.isArray(value)) throw new TypeError(`Invalid value for ${key}`);
+  if (value.length > maxLength) throw new TypeError(`The list is full (${maxLength} at most).`);
+  const invalid = value.find(name => !isValidName(tables, key, name));
+  if (invalid !== undefined) throw new TypeError(`"${invalid}" ${problem}.`);
+  const repeated = findRepeated(value);
+  if (repeated !== undefined) throw new TypeError(`${repeated} is already in the list.`);
+  return [...value];
+}
+
+// Keep only known keys with valid values; anything else falls back to the default.
+function normalize(tables, raw) {
+  const source = raw && typeof raw === 'object' ? raw : {};
+  const result = {
+    ...tables.DEFAULTS,
+    ports: clonePorts(source.ports),
+    shortcuts: cloneShortcuts(source.shortcuts)
+  };
+  for (const [key, allowed] of Object.entries(tables.CHOICES)) {
+    if (allowed.includes(source[key])) result[key] = source[key];
+  }
+  for (const key of BOOLEAN_KEYS) {
+    if (typeof source[key] === 'boolean') result[key] = source[key];
+  }
+  for (const key of STEP_KEYS) {
+    if (isValidStep(source[key])) result[key] = source[key];
+  }
+  for (const key of Object.keys(tables.LISTS)) result[key] = cleanList(tables, key, source[key]);
+  return result;
+}
+
+// Validate a partial update. Unknown keys or invalid values throw so the UI can't silently persist garbage.
+function validatePatch(tables, patch) {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new TypeError('Invalid settings update');
+  const clean = {};
+  for (const [key, value] of Object.entries(patch)) {
+    if (Object.hasOwn(tables.CHOICES, key)) {
+      if (!tables.CHOICES[key].includes(value)) throw new TypeError(`Invalid ${key}: ${value}`);
+      clean[key] = value;
+    } else if (BOOLEAN_KEYS.includes(key)) {
+      if (typeof value !== 'boolean') throw new TypeError(`Invalid value for ${key}`);
+      clean[key] = value;
+    } else if (STEP_KEYS.includes(key)) {
+      if (!isValidStep(value)) throw new TypeError(`Invalid value for ${key}: use a whole percentage from ${MIN_STEP} to ${MAX_STEP}`);
+      clean[key] = value;
+    } else if (Object.hasOwn(tables.LISTS, key)) {
+      clean[key] = validateList(tables, key, value);
+    } else if (key === 'ports') {
+      clean.ports = validatePorts(value);
+    } else if (key === 'shortcuts') {
+      clean.shortcuts = validateShortcuts(value);
+    } else {
+      throw new TypeError(`Unknown setting: ${key}`);
     }
-    return [...names.values()];
+  }
+  return clean;
+}
+
+function createSettingsStore(tables, { file, fsImpl = fs } = {}) {
+  if (!file) throw new Error('Settings file path is required');
+  let current = normalize(tables);
+
+  function load() {
+    try {
+      current = normalize(tables, JSON.parse(fsImpl.readFileSync(file, 'utf8')));
+    } catch (error) {
+      if (error.code !== 'ENOENT') console.error('Could not read settings, using defaults:', error.message);
+      current = normalize(tables);
+    }
+    return get();
   }
 
-  function validateList(key, value) {
-    if (!Array.isArray(value)) throw new TypeError(`Invalid value for ${key}`);
-    if (value.length > LISTS[key].maxLength) throw new TypeError(`The list is full (${LISTS[key].maxLength} at most).`);
-    const invalid = value.find(name => !isValidName(key, name));
-    if (invalid !== undefined) throw new TypeError(`"${invalid}" ${LISTS[key].problem}.`);
-    const repeated = findRepeated(value);
-    if (repeated !== undefined) throw new TypeError(`${repeated} is already in the list.`);
-    return [...value];
+  function save() {
+    fsImpl.mkdirSync(path.dirname(file), { recursive: true });
+    const temp = `${file}.tmp`;
+    fsImpl.writeFileSync(temp, `${JSON.stringify(current, null, 2)}\n`, 'utf8');
+    fsImpl.renameSync(temp, file);
   }
 
-  // Keep only known keys with valid values; anything else falls back to the default.
-  function normalize(raw) {
-    const source = raw && typeof raw === 'object' ? raw : {};
-    const result = {
-      ...DEFAULTS,
-      ports: clonePorts(source.ports),
-      shortcuts: cloneShortcuts(source.shortcuts)
+  function get() {
+    return {
+      ...current,
+      ...Object.fromEntries(Object.keys(tables.LISTS).map(key => [key, [...current[key]]])),
+      ports: clonePorts(current.ports),
+      shortcuts: cloneShortcuts(current.shortcuts)
     };
-    for (const [key, allowed] of Object.entries(CHOICES)) {
-      if (allowed.includes(source[key])) result[key] = source[key];
-    }
-    for (const key of BOOLEAN_KEYS) {
-      if (typeof source[key] === 'boolean') result[key] = source[key];
-    }
-    for (const key of STEP_KEYS) {
-      if (isValidStep(source[key])) result[key] = source[key];
-    }
-    for (const key of Object.keys(LISTS)) result[key] = cleanList(key, source[key]);
-    return result;
   }
 
-  // Validate a partial update. Unknown keys or invalid values throw so the UI can't silently persist garbage.
-  function validatePatch(patch) {
-    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new TypeError('Invalid settings update');
-    const clean = {};
-    for (const [key, value] of Object.entries(patch)) {
-      if (Object.hasOwn(CHOICES, key)) {
-        if (!CHOICES[key].includes(value)) throw new TypeError(`Invalid ${key}: ${value}`);
-        clean[key] = value;
-      } else if (BOOLEAN_KEYS.includes(key)) {
-        if (typeof value !== 'boolean') throw new TypeError(`Invalid value for ${key}`);
-        clean[key] = value;
-      } else if (STEP_KEYS.includes(key)) {
-        if (!isValidStep(value)) throw new TypeError(`Invalid value for ${key}: use a whole percentage from ${MIN_STEP} to ${MAX_STEP}`);
-        clean[key] = value;
-      } else if (Object.hasOwn(LISTS, key)) {
-        clean[key] = validateList(key, value);
-      } else if (key === 'ports') {
-        clean.ports = validatePorts(value);
-      } else if (key === 'shortcuts') {
-        clean.shortcuts = validateShortcuts(value);
-      } else {
-        throw new TypeError(`Unknown setting: ${key}`);
-      }
-    }
-    return clean;
+  function update(patch) {
+    const validated = validatePatch(tables, patch);
+    current = mergeSettings(current, validated);
+    save();
+    return get();
   }
 
-  function createSettingsStore({ file, fsImpl = fs } = {}) {
-    if (!file) throw new Error('Settings file path is required');
-    let current = normalize();
+  return { load, get, update };
+}
 
-    function load() {
-      try {
-        current = normalize(JSON.parse(fsImpl.readFileSync(file, 'utf8')));
-      } catch (error) {
-        if (error.code !== 'ENOENT') console.error('Could not read settings, using defaults:', error.message);
-        current = normalize();
-      }
-      return get();
-    }
-
-    function save() {
-      fsImpl.mkdirSync(path.dirname(file), { recursive: true });
-      const temp = `${file}.tmp`;
-      fsImpl.writeFileSync(temp, `${JSON.stringify(current, null, 2)}\n`, 'utf8');
-      fsImpl.renameSync(temp, file);
-    }
-
-    function get() {
-      return {
-        ...current,
-        ...Object.fromEntries(Object.keys(LISTS).map(key => [key, [...current[key]]])),
-        ports: clonePorts(current.ports),
-        shortcuts: cloneShortcuts(current.shortcuts)
-      };
-    }
-
-    function update(patch) {
-      const validated = validatePatch(patch);
-      current = mergeSettings(current, validated);
-      save();
-      return get();
-    }
-
-    return { load, get, update };
-  }
-
-  return { DEFAULTS, LAYOUT_FIX_HOTKEYS, normalize, validatePatch, createSettingsStore };
+/**
+ * Defaults, validation and storage of the settings on one platform. The module exports the one for this computer;
+ * tests ask for others.
+ */
+function createSettingsModel(platform = process.platform) {
+  const tables = settingsTables(platform);
+  return {
+    DEFAULTS: tables.DEFAULTS,
+    LAYOUT_FIX_HOTKEYS: tables.profile.hotkeys,
+    normalize: raw => normalize(tables, raw),
+    validatePatch: patch => validatePatch(tables, patch),
+    createSettingsStore: options => createSettingsStore(tables, options)
+  };
 }
 
 module.exports = {
