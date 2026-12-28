@@ -5,14 +5,105 @@ on:
   push:
     tags:
       - 'v*'
-  # Adds a "Run workflow" button in the Actions tab for testing
+  # Adds a "Run workflow" button in the Actions tab with a version dropdown
   workflow_dispatch:
+    inputs:
+      bump:
+        description: 'Version bump (choose "none" for a test build only)'
+        type: choice
+        default: 'none'
+        options:
+          - none
+          - current
+          - patch
+          - minor
+          - major
 
 permissions:
   contents: write
 
 jobs:
+  prepare:
+    name: Prepare version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      bump_type: ${{ steps.meta.outputs.bump_type }}
+      should_release: ${{ steps.meta.outputs.should_release }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Compute target version
+        id: meta
+        shell: bash
+        env:
+          BUMP: ${{ inputs.bump }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG_VERSION="${GITHUB_REF_NAME#v}"
+            PKG_VERSION="$(node -p "require('./package.json').version")"
+            if [ "$TAG_VERSION" != "$PKG_VERSION" ]; then
+              echo "Tag v$TAG_VERSION does not match package.json version $PKG_VERSION"
+              exit 1
+            fi
+            {
+              echo "version=$PKG_VERSION"
+              echo "tag=v$PKG_VERSION"
+              echo "bump_type=none"
+              echo "should_release=true"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+
+          if [ "$BUMP" = "none" ] || [ -z "$BUMP" ]; then
+            {
+              echo "version=$PKG_VERSION"
+              echo "tag="
+              echo "bump_type=none"
+              echo "should_release=false"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "$GITHUB_REF_NAME" != "$DEFAULT_BRANCH" ]; then
+            echo "Run release bumps from $DEFAULT_BRANCH (currently on $GITHUB_REF_NAME)"
+            exit 1
+          fi
+
+          if [ "$BUMP" = "current" ]; then
+            TARGET_VERSION="$PKG_VERSION"
+          else
+            npm version "$BUMP" --no-git-tag-version >/dev/null
+            TARGET_VERSION="$(node -p "require('./package.json').version")"
+          fi
+
+          TAG="v$TARGET_VERSION"
+          if [ -n "$(git ls-remote --tags origin "refs/tags/$TAG")" ]; then
+            echo "Tag $TAG already exists on origin"
+            exit 1
+          fi
+
+          echo "Prepared $TAG (bump: $BUMP)"
+          {
+            echo "version=$TARGET_VERSION"
+            echo "tag=$TAG"
+            echo "bump_type=$BUMP"
+            echo "should_release=true"
+          } >> "$GITHUB_OUTPUT"
+
   build:
+    needs: prepare
     strategy:
       fail-fast: false
       matrix:
@@ -40,16 +131,12 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Check tag matches package.json version
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Apply version bump for build
+        if: needs.prepare.outputs.bump_type == 'patch' || needs.prepare.outputs.bump_type == 'minor' || needs.prepare.outputs.bump_type == 'major'
         shell: bash
-        run: |
-          TAG_VERSION="${GITHUB_REF_NAME#v}"
-          PKG_VERSION="$(node -p "require('./package.json').version")"
-          if [ "$TAG_VERSION" != "$PKG_VERSION" ]; then
-            echo "Tag v$TAG_VERSION does not match package.json version $PKG_VERSION"
-            exit 1
-          fi
+        env:
+          TARGET_VERSION: ${{ needs.prepare.outputs.version }}
+        run: npm version "$TARGET_VERSION" --no-git-tag-version
 
       - name: Install dependencies
         run: npm ci
@@ -70,11 +157,45 @@ jobs:
 
   release:
     name: Create draft release
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [prepare, build]
+    if: needs.prepare.outputs.should_release == 'true'
     runs-on: ubuntu-latest
 
     steps:
+      - name: Checkout tested commit for tagging
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Set up Node.js
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Commit bumped version and push tag
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          BUMP: ${{ needs.prepare.outputs.bump_type }}
+          TARGET_VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if [ "$BUMP" = "patch" ] || [ "$BUMP" = "minor" ] || [ "$BUMP" = "major" ]; then
+            npm version "$TARGET_VERSION" --no-git-tag-version
+            git add package.json package-lock.json
+            git commit -m "chore: bump version to $TARGET_VERSION"
+            git tag "$TAG"
+            git push origin "HEAD:refs/heads/${GITHUB_REF_NAME}" "refs/tags/$TAG"
+          else
+            git tag "$TAG" HEAD
+            git push origin "refs/tags/$TAG"
+          fi
+
       - name: Download all built packages
         uses: actions/download-artifact@v4
         with:
@@ -84,6 +205,7 @@ jobs:
       - name: Create draft GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ needs.prepare.outputs.tag }}
           draft: true
           generate_release_notes: true
           files: release-assets/*
