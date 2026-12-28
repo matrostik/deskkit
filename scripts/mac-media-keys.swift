@@ -3,6 +3,7 @@ import Foundation
 
 // Listens for the keyboard volume keys and prints one JSON object per key press.
 // The LG HDMI output has no macOS volume, so these keys never change a system level.
+// Needs Input Monitoring for the app that starts it (DeskKit), not Accessibility.
 final class KeyTap {
   private var port: CFMachPort?
   private let volumeUp = 0
@@ -57,10 +58,24 @@ final class KeyTap {
   }
 }
 
+func report(_ line: String) {
+  print(line)
+  fflush(stdout)
+}
+
+// Without Input Monitoring, macOS still creates a listen-only tap but never delivers key events to it.
+// Ask once (this adds the app to the Input Monitoring list), then wait until the user allows it.
+let permissionPollSeconds: UInt32 = 2
+if !CGPreflightListenEventAccess() {
+  _ = CGRequestListenEventAccess()
+  report("{\"type\":\"error\",\"error\":\"input-monitoring\"}")
+  while !CGPreflightListenEventAccess() { sleep(permissionPollSeconds) }
+}
+
 let tap = KeyTap()
 if !tap.start() {
-  fputs("{\"type\":\"error\",\"error\":\"accessibility\"}\n", stdout)
-  fflush(stdout)
+  report("{\"type\":\"error\",\"error\":\"input-monitoring\"}")
   exit(1)
 }
+report("{\"type\":\"ready\"}")
 CFRunLoopRun()

@@ -13,7 +13,7 @@ Repository: [https://github.com/matrostik/deskkit](https://github.com/matrostik/
 - **Display Standby / Power Control**: Put the display into low-power standby mode (`VCP 0xD6`) with one click (Windows).
 - **System Volume Sync & Alignment**: Keeps monitor volume and mute aligned with the OS volume (enabled by default). When sync starts, the lower of the two volumes wins (and both mute if either is muted) so the monitor never jumps louder.
   - **Windows**: Bidirectional sync via `scripts/windows-audio-listener.ps1`.
-  - **macOS**: Polls macOS output volume; when the HDMI output has no system volume control, falls back to the compiled `scripts/mac-media-keys` Swift helper to listen for keyboard volume keys (requires Accessibility permission).
+  - **macOS**: Polls macOS output volume; when the HDMI output has no system volume control, falls back to the compiled `scripts/mac-media-keys` Swift helper to listen for keyboard volume keys (requires Input Monitoring permission).
 - **Customizable Global Shortcuts**: Configure Electron accelerators for Volume Up/Down and Brightness Up/Down. `+Shift` fine-step variants are registered automatically unless another binding already claims that combo. Invalid, duplicate, or taken shortcuts are refused or reported in Settings without breaking working bindings, and active shortcuts are shown live in the footer.
 - **Windows Key Lock** (Windows): Blocks the left, right, or both Windows keys while you play, either only while a full-screen app is in front or for as long as the lock is on. Toggle it from the titlebar or tray. It is off by default, and quitting DeskKit always unblocks the keys.
 - **Layout Fix** (Windows): Notices when you typed a word in the wrong keyboard layout, such as `ghbdsn` for `привіт`, replaces it when you press Space, and switches the keyboard. A hotkey undoes a fix or converts any word. It is off by default.
@@ -65,7 +65,7 @@ On Apple Silicon macOS, compile both the bundled `m1ddc` helper and the `mac-med
 npm run build:mac
 ```
 
-If macOS blocks keyboard volume keys on an HDMI output without system volume, allow **DeskKit** in **System Settings → Privacy & Security → Accessibility**, then reopen the app.
+If macOS blocks keyboard volume keys on an HDMI output without system volume, allow **DeskKit** in **System Settings → Privacy & Security → Input Monitoring**. The keys start working as soon as you allow it. DeskKit is not signed with a developer certificate, so macOS forgets this permission whenever you install a new build, even if the switch still looks on: remove DeskKit from the list with **–** and add it again.
 
 ## Usage
 

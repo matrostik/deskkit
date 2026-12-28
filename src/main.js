@@ -134,8 +134,8 @@ function startOsSync() {
         detail: message,
         buttons: ['Open Settings', 'Later']
       }).then(({ response }) => {
-        if (response === 0) shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility');
-      }).catch(err => console.error('Could not show the accessibility prompt:', err.message));
+        if (response === 0) shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent');
+      }).catch(err => console.error('Could not show the Input Monitoring prompt:', err.message));
     },
     onVolumeChange: monitor.osVolumeChanged
   });

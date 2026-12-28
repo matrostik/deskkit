@@ -29,6 +29,19 @@ function parseMacVolumeReading(stdout) {
   return { volume, muted };
 }
 
+const MAC_INPUT_MONITORING_MESSAGE = 'Allow DeskKit to receive keyboard volume keys in System Settings → Privacy & Security → Input Monitoring. They start working as soon as you allow it.';
+
+function readMacVolumeWithOsascript() {
+  return new Promise((resolve, reject) => {
+    execFile('osascript', ['-e', MAC_VOLUME_SCRIPT], { timeout: 4000 }, (err, stdout) => {
+      if (err) return reject(err);
+      const reading = parseMacVolumeReading(stdout);
+      if (!reading) return reject(new Error('Invalid mac volume reading'));
+      resolve(reading);
+    });
+  });
+}
+
 function createOsAudioSync(options = {}) {
   const {
     platform = process.platform,
@@ -106,21 +119,13 @@ function createOsAudioSync(options = {}) {
     const {
       onVolumeKey,
       onListenerError,
-      mediaKeyPath = path.join(__dirname, '..', 'scripts', 'mac-media-keys')
+      mediaKeyPath = path.join(__dirname, '..', 'scripts', 'mac-media-keys'),
+      readMacVolume = readMacVolumeWithOsascript
     } = options;
     let keyProcess = null;
     let keyBuffer = '';
     let osVolumeAvailable = false;
     let reportedKeyError = false;
-
-    const readMacVolume = () => new Promise((resolve, reject) => {
-      execFile('osascript', ['-e', MAC_VOLUME_SCRIPT], { timeout: 4000 }, (err, stdout) => {
-        if (err) return reject(err);
-        const reading = parseMacVolumeReading(stdout);
-        if (!reading) return reject(new Error('Invalid mac volume reading'));
-        resolve(reading);
-      });
-    });
 
     const stopKeyListener = () => {
       if (!keyProcess) return;
@@ -151,7 +156,7 @@ function createOsAudioSync(options = {}) {
           try { parsed = JSON.parse(trimmed); } catch { continue; }
           if (parsed.type === 'error' && !reportedKeyError && onListenerError) {
             reportedKeyError = true;
-            onListenerError('Allow DeskKit to receive keyboard volume keys in System Settings → Privacy & Security → Accessibility, then reopen the app.');
+            onListenerError(MAC_INPUT_MONITORING_MESSAGE);
           }
           if (parsed.type === 'key' && !osVolumeAvailable && !stopped && onVolumeKey) {
             const direction = parsed.direction;
@@ -224,4 +229,4 @@ function createOsAudioSync(options = {}) {
   };
 }
 
-module.exports = { createOsAudioSync, parseMacVolumeReading };
+module.exports = { createOsAudioSync, parseMacVolumeReading, MAC_INPUT_MONITORING_MESSAGE };
