@@ -127,15 +127,20 @@ function startOsSync() {
   if (osSync) return;
   osSync = createOsAudioSync({
     onVolumeKey: applyMediaKey,
-    onListenerError: message => {
+    onListenerError: (message, { needsPermission = false } = {}) => {
+      if (!needsPermission) {
+        dialog.showMessageBox({ type: 'warning', message: 'Keyboard volume keys do not work', detail: message })
+          .catch(err => console.error('Could not show the volume key error:', err.message));
+        return;
+      }
       dialog.showMessageBox({
         type: 'info',
         message: 'Keyboard volume keys are blocked',
         detail: message,
         buttons: ['Open Settings', 'Later']
       }).then(({ response }) => {
-        if (response === 0) shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility');
-      }).catch(err => console.error('Could not show the accessibility prompt:', err.message));
+        if (response === 0) return shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent');
+      }).catch(err => console.error('Could not open Input Monitoring settings:', err.message));
     },
     onVolumeChange: monitor.osVolumeChanged
   });
