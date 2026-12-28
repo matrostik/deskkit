@@ -16,10 +16,10 @@ Repository: [https://github.com/matrostik/deskkit](https://github.com/matrostik/
   - **macOS**: Polls macOS output volume; when the HDMI output has no system volume control, falls back to the compiled `scripts/mac-media-keys` Swift helper to listen for keyboard volume keys (requires Input Monitoring permission).
 - **Customizable Global Shortcuts**: Configure Electron accelerators for Volume Up/Down and Brightness Up/Down. `+Shift` fine-step variants are registered automatically unless another binding already claims that combo. Invalid, duplicate, or taken shortcuts are refused or reported in Settings without breaking working bindings, and active shortcuts are shown live in the footer.
 - **Windows Key Lock** (Windows): Blocks the left, right, or both Windows keys while you play, either only while a full-screen app is in front or for as long as the lock is on. Toggle it from the titlebar or tray. It is off by default, and quitting DeskKit always unblocks the keys.
-- **Layout Fix** (Windows): Notices when you typed a word in the wrong keyboard layout, such as `ghbdsn` for `привіт`, replaces it when you press Space, and switches the keyboard. A hotkey undoes a fix or converts any word. It is off by default.
+- **Layout Fix** (Windows and macOS): Notices when you typed a word in the wrong keyboard layout, such as `ghbdsn` for `привіт`, replaces it when you press Space, and switches the keyboard. A hotkey undoes a fix or converts any word. It is off by default.
 - **Platform Capability Detection**: Features unavailable on the current OS (such as hardware mute and standby/power on macOS `m1ddc`) are automatically disabled with an explanation.
 - **Titlebar Quick Actions & Themes**: Toggle Light/Dark mode or re-read all monitor levels right from the titlebar. Supports **System**, **Light**, and **Dark** themes.
-- **System Tray & Single-Instance Lifecycle**: Closing the window hides DeskKit to the tray. Right-click the tray icon to open the window, use the Monitor section (global shortcuts, system-volume sync, Monitor settings), Gaming section on Windows (Windows key lock, keys to block, when to block, Open Gaming), Keyboard section on Windows (layout fix, Open Keyboard), switch appearance, open Settings, or quit. A single-instance lock prevents duplicate windows, and *Launch at login* stays aligned with the OS setting as source of truth.
+- **System Tray & Single-Instance Lifecycle**: Closing the window hides DeskKit to the tray. Right-click the tray icon to open the window, use the Monitor section (global shortcuts, system-volume sync, Monitor settings), Gaming section on Windows (Windows key lock, keys to block, when to block, Open Gaming), Keyboard section (layout fix, Open Keyboard), switch appearance, open Settings, or quit. A single-instance lock prevents duplicate windows, and *Launch at login* stays aligned with the OS setting as source of truth.
 - **Persistent Settings & Legacy Migration**: Preferences are stored in Electron's `userData/settings.json`. On first run, if no DeskKit settings file exists, DeskKit automatically copies an existing `Monitron` / `monitron` `settings.json` without removing the old file.
 - **Resilient DDC/CI Control & Error Handling**: Serializes bursts of changes per feature, retries transient DDC/CI errors and glitched readbacks, and strips PowerShell/Electron wrapper noise from UI notices.
 - **Hardware Diagnostics**: Includes a read-only probe script (`npm run probe`) plus **Config folder** and **Copy diagnostics** actions in **Settings → About**.
@@ -37,14 +37,14 @@ Repository: [https://github.com/matrostik/deskkit](https://github.com/matrostik/
 | System volume sync | Yes (`windows-audio-listener.ps1`) | Yes (volume polling + `mac-media-keys` fallback) |
 | Global shortcuts | Yes | Yes |
 | Windows key lock | Yes | No |
-| Layout fix | Yes | No |
+| Layout fix | Yes | Yes (`mac-layout-fix`) |
 | Launch at login | Yes | Yes |
 
 ## Prerequisites
 
 - [Node.js](https://nodejs.org/) (v18 or higher recommended)
 - **Windows**: PowerShell 5.1+ / `pwsh` and a DDC/CI-capable connection (DisplayPort, HDMI, or USB-C supporting DDC/CI pass-through).
-- **macOS**: Apple Silicon Mac (M1/M2/M3/M4) and Apple Command Line Tools (`xcode-select --install`) to compile the bundled `m1ddc` utility and `mac-media-keys` helper.
+- **macOS**: Apple Silicon Mac (M1/M2/M3/M4) and Apple Command Line Tools (`xcode-select --install`) to compile the bundled `m1ddc` utility and the `mac-media-keys` and `mac-layout-fix` helpers.
 
 ## Installation
 
@@ -59,13 +59,15 @@ npm install
 
 ### macOS Build Step
 
-On Apple Silicon macOS, compile both the bundled `m1ddc` helper and the `mac-media-keys` Swift listener before launching:
+On Apple Silicon macOS, compile the bundled `m1ddc` helper and the `mac-media-keys` and `mac-layout-fix` Swift helpers before launching:
 
 ```bash
 npm run build:mac
 ```
 
 If macOS blocks keyboard volume keys on an HDMI output without system volume, allow **DeskKit** in **System Settings → Privacy & Security → Input Monitoring**. The keys start working as soon as you allow it. DeskKit is not signed with a developer certificate, so macOS forgets this permission whenever you install a new build, even if the switch still looks on: remove DeskKit from the list with **–** and add it again.
+
+The layout fix needs **DeskKit** in **System Settings → Privacy & Security → Accessibility**. Until you allow it, the Keyboard section says it is waiting for permission, and it starts working as soon as you do.
 
 ## Usage
 
@@ -84,7 +86,7 @@ The side rail on the left switches between these sections:
 
 - **Monitor**: The monitor's name, connection status, and controls. The refresh and gear buttons beside the name re-read the monitor and open **Monitor settings**.
 - **Gaming** (Windows): The Windows key lock.
-- **Keyboard** (Windows): The layout fix.
+- **Keyboard**: The layout fix.
 - **Settings**: Settings for DeskKit itself. **Settings…** in the tray menu opens this too.
 
 ### Monitor
@@ -125,14 +127,14 @@ Open from the gear button beside the monitor's name:
 - **When to block**: `Full-screen apps` (default) or `Always`. Full-screen video also counts as a full-screen app. For windowed games, use `Always`.
 - The lock may not work while an app running as administrator is in front, unless DeskKit also runs as administrator. Some anti-cheat systems may object to keyboard hooks, so check your game's rules.
 
-### Keyboard (Windows)
+### Keyboard
 
 - **Fix wrong keyboard layout**: Turns the layout fix on or off (off by default) and shows whether it is paused.
 - **Fix automatically after Space**: On by default. When off, only the hotkey changes text.
 - **Pause in full-screen apps**: On by default. The hotkey is off there too.
-- **Languages**: Which of your installed languages take part. Windows' own spell checker decides what is a word, so a language without a Windows dictionary works only with the hotkey. Chinese, Japanese and Korean are not supported.
-- **Undo or convert hotkey**: `Ctrl+Alt+Space` (default) or `Pause`. Right after a fix, it brings your text back, and that word is left alone until the layout fix restarts. Otherwise it converts the last word to your next language; press it again to go on to the one after.
-- **Paused apps**: Apps where text is not fixed automatically. Terminals, code editors and password managers are listed at first. The hotkey still works there.
+- **Languages**: Which of your installed languages take part. The system's own spell checker decides what is a word, so a language without a Windows or macOS dictionary works only with the hotkey. Chinese, Japanese and Korean are not supported.
+- **Undo or convert hotkey**: On Windows, `Ctrl+Alt+Space` (default) or `Pause`. On macOS, `⌃⇧Space` (default) or `⌥⇧Space`. Right after a fix, it brings your text back, and that word is left alone until the layout fix restarts. Otherwise it converts the last word to your next language; press it again to go on to the one after.
+- **Paused apps**: Apps where text is not fixed automatically. Terminals, code editors and password managers are listed at first. The hotkey still works there. On Windows, enter the program file, such as `slack.exe`; on macOS, enter the app name as Finder shows it, such as `Slack`.
 
 A word is fixed only if it has at least 4 letters, is not a word in the current language, and is a word in exactly one of the others. Up to three words just before it are fixed too if they fit. The first word you type may be changed even if it is also a word in the current language: `we need` typed in Hebrew starts with a real Hebrew word.
 
@@ -141,7 +143,8 @@ A word is fixed only if it has at least 4 letters, is not a word in the current 
 **Limits**:
 - Enter and Tab do not fix the word before them.
 - Words typed with a dead key (such as `'` on *US-International*) are left alone.
-- It does not work in apps running as administrator, unless DeskKit also runs as administrator.
+- On Windows, it does not work in apps running as administrator, unless DeskKit also runs as administrator.
+- On macOS, it needs the Accessibility permission. DeskKit builds are not signed with a stable identity yet, so macOS may ask for it again after you reinstall DeskKit.
 - Some antivirus or anti-cheat software may object to a program that reads and sends key presses.
 
 ### App Settings
@@ -185,6 +188,12 @@ If a word is not fixed, turn off the layout fix in DeskKit and run this instead.
 powershell -NoProfile -ExecutionPolicy Bypass -File tests/manual/layout-fix-trace.ps1
 ```
 
+On macOS with the ABC, Hebrew and Ukrainian-PC layouts, this does the same in a new TextEdit document for about 20 seconds. Run `npm run build:mac` first, turn off the layout fix in DeskKit, and allow the terminal app under **Accessibility**. It stops if another app comes to the front:
+
+```bash
+tests/manual/mac-layout-fix-check.sh
+```
+
 ## Building for Distribution
 
 Packaged binaries and installers are built with `electron-builder`:
@@ -206,7 +215,7 @@ npx electron-builder --win --dir --x64
 
 ### macOS (Apple Silicon)
 ```bash
-# Compiles m1ddc + mac-media-keys and packages an arm64 DMG (DeskKit.dmg)
+# Compiles m1ddc + mac-media-keys + mac-layout-fix and packages an arm64 DMG (DeskKit.dmg)
 npm run dist:mac
 ```
 
@@ -221,7 +230,11 @@ npm run dist:mac
 │   └── redesign-proposals/     # Interactive design variants explorer & mockups
 ├── scripts/                    # Platform helpers and tooling
 │   ├── build_explorer.py       # Generates docs/redesign-proposals/index.html
+│   ├── mac-input-sources.swift # macOS keyboard layouts, spell check, front app & focused field
+│   ├── mac-layout-decider.swift # macOS twin of windows-layout-decider.cs
+│   ├── mac-layout-fix.swift    # macOS layout fix helper: event tap, text replacement & layout switching
 │   ├── mac-media-keys.swift    # macOS keyboard volume key listener (CGEvent tap)
+│   ├── mac-typing-buffer.swift # macOS twin of windows-typing-buffer.cs
 │   ├── probe-volume.ps1        # Read-only Windows DDC/CI probe script
 │   ├── windows-audio-listener.ps1 # Windows system volume/mute sync listener
 │   ├── windows-foreground.cs   # Full-screen app check shared by the keyboard helpers

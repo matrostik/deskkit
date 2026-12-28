@@ -3,7 +3,7 @@ const vm = require('node:vm');
 
 // Load the real preload script over a fake Electron IPC, so tests use the same bridge as the window.
 // `handlers` maps a channel to (payload) => reply, like ipcMain.handle.
-function loadBridge(handlers = {}) {
+function loadBridge(handlers = {}, platform = 'win32') {
   const calls = [];
   const listeners = new Map();
   const exposed = {};
@@ -24,7 +24,7 @@ function loadBridge(handlers = {}) {
       if (name !== 'electron') throw new Error(`Sandboxed preload cannot require ${name}`);
       return { contextBridge: { exposeInMainWorld: (key, value) => { exposed[key] = value; } }, ipcRenderer };
     },
-    process: { platform: 'win32' }
+    process: { platform }
   });
   return {
     monitor: exposed.monitor,

@@ -426,11 +426,26 @@ window.monitor.onWinKeyLockChanged(next => {
 // Layout fix
 // ---------------------------------------------------------------------------
 
+// index.html lists the Windows hotkeys. macOS has no Pause key and switches input sources with Ctrl+Option+Space,
+// so it offers the hotkeys src/settings.js allows there, in the same order.
+const MAC_LAYOUT_FIX_HOTKEYS = [['ctrl-shift-space', '⌃⇧Space'], ['option-shift-space', '⌥⇧Space']];
+const SYSTEM_NAME = isMac ? 'macOS' : 'Windows';
+
+if (isMac) {
+  layoutFixHotkeyRadios.forEach((radio, index) => {
+    const [value, label] = MAC_LAYOUT_FIX_HOTKEYS[index];
+    radio.value = value;
+    radio.nextElementSibling.textContent = label;
+  });
+  layoutFixAppName.placeholder = 'App name, such as Slack';
+}
+
 function layoutFixText() {
   switch (layoutFix?.state) {
     case 'starting': return 'Starting…';
     case 'active': return settings.layoutFixAutomatic ? 'On' : 'On, with the hotkey only';
     case 'paused': return `Paused in ${layoutFix.app || 'this app'}`;
+    case 'blocked': return 'Waiting for permission: allow DeskKit in System Settings → Privacy & Security → Accessibility';
     case 'error': return layoutFix.error;
     default: return 'Off';
   }
@@ -460,7 +475,7 @@ function languageRow({ tag, name, hasDictionary }) {
   if (!hasDictionary) {
     const note = document.createElement('span');
     note.className = 'toggle-desc';
-    note.textContent = 'Hotkey only: Windows has no dictionary for it';
+    note.textContent = `Hotkey only: ${SYSTEM_NAME} has no dictionary for it`;
     text.append(note);
   }
   const input = document.createElement('input');
@@ -530,7 +545,8 @@ $('#layout-fix-add-app').addEventListener('submit', async event => {
   event.preventDefault();
   const typed = layoutFixAppName.value.trim();
   if (!typed) return;
-  const app = /\.exe$/i.test(typed) ? typed : `${typed}.exe`;
+  // Windows names apps by their program file; macOS by the name people see.
+  const app = isMac || /\.exe$/i.test(typed) ? typed : `${typed}.exe`;
   if (await changeList('layoutFixPausedApps', apps => [...apps, app])) layoutFixAppName.value = '';
 });
 

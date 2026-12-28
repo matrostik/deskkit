@@ -11,6 +11,7 @@ out/
 vendor/m1ddc/.objects/
 vendor/m1ddc/m1ddc
 scripts/mac-media-keys
+scripts/mac-layout-fix
 *.o
 *.obj
 
