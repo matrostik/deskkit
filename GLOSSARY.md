@@ -1,6 +1,6 @@
 # DeskKit
 
-Controls the built-in settings of one physical monitor from the computers connected to it.
+Controls the built-in features of one physical monitor from the computers connected to it, alongside keyboard and gaming utilities.
 
 ## Language
 
@@ -57,5 +57,5 @@ Stopping the chosen Windows keys from reaching the computer. While on it is eith
 _Avoid_: Game mode, Win lock
 
 **Layout fix**:
-Replacing text typed in the wrong keyboard layout with what those keys mean in the right one, and switching to it. While on it is either active or paused.
+Replacing text typed in the wrong keyboard layout with what those keys mean in the right one, and switching to it. While on it is active, paused, or waiting for permission.
 _Avoid_: Auto-correct, language switcher
