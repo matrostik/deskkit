@@ -30,6 +30,7 @@ function parseMacVolumeReading(stdout) {
 }
 
 const MAC_INPUT_MONITORING_MESSAGE = 'Allow DeskKit to receive keyboard volume keys in System Settings → Privacy & Security → Input Monitoring. They start working as soon as you allow it.';
+const MAC_KEY_LISTENER_FAILED_MESSAGE = 'DeskKit could not start listening for the keyboard volume keys. Quit and reopen DeskKit to try again.';
 
 function readMacVolumeWithOsascript() {
   return new Promise((resolve, reject) => {
@@ -139,7 +140,7 @@ function createOsAudioSync(options = {}) {
       if (!fs.existsSync(mediaKeyPath)) {
         if (!reportedKeyError && onListenerError) {
           reportedKeyError = true;
-          onListenerError('The keyboard volume helper is not built. Run npm run build:mac.');
+          onListenerError('The keyboard volume helper is not built. Run npm run build:mac.', { needsPermission: false });
         }
         return;
       }
@@ -156,7 +157,8 @@ function createOsAudioSync(options = {}) {
           try { parsed = JSON.parse(trimmed); } catch { continue; }
           if (parsed.type === 'error' && !reportedKeyError && onListenerError) {
             reportedKeyError = true;
-            onListenerError(MAC_INPUT_MONITORING_MESSAGE);
+            const needsPermission = parsed.error === 'input-monitoring';
+            onListenerError(needsPermission ? MAC_INPUT_MONITORING_MESSAGE : MAC_KEY_LISTENER_FAILED_MESSAGE, { needsPermission });
           }
           if (parsed.type === 'key' && !osVolumeAvailable && !stopped && onVolumeKey) {
             const direction = parsed.direction;
@@ -167,7 +169,7 @@ function createOsAudioSync(options = {}) {
       child.on('error', err => {
         if (!reportedKeyError && onListenerError) {
           reportedKeyError = true;
-          onListenerError(err.message);
+          onListenerError(err.message, { needsPermission: false });
         }
       });
       child.on('exit', () => {
@@ -229,4 +231,4 @@ function createOsAudioSync(options = {}) {
   };
 }
 
-module.exports = { createOsAudioSync, parseMacVolumeReading, MAC_INPUT_MONITORING_MESSAGE };
+module.exports = { createOsAudioSync, parseMacVolumeReading, MAC_INPUT_MONITORING_MESSAGE, MAC_KEY_LISTENER_FAILED_MESSAGE };

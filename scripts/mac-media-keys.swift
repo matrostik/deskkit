@@ -72,9 +72,10 @@ if !CGPreflightListenEventAccess() {
   while !CGPreflightListenEventAccess() { sleep(permissionPollSeconds) }
 }
 
+// Permission is granted by now, so a failure here is something else and must not ask for it again.
 let tap = KeyTap()
 if !tap.start() {
-  report("{\"type\":\"error\",\"error\":\"input-monitoring\"}")
+  report("{\"type\":\"error\",\"error\":\"tap-failed\"}")
   exit(1)
 }
 report("{\"type\":\"ready\"}")
