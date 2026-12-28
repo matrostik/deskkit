@@ -188,6 +188,12 @@ If a word is not fixed, turn off the layout fix in DeskKit and run this instead.
 powershell -NoProfile -ExecutionPolicy Bypass -File tests/manual/layout-fix-trace.ps1
 ```
 
+On macOS with the ABC, Hebrew and Ukrainian-PC layouts, this does the same in a new TextEdit document for about 20 seconds. Run `npm run build:mac` first, turn off the layout fix in DeskKit, and allow the terminal app under **Accessibility**. It stops if another app comes to the front:
+
+```bash
+tests/manual/mac-layout-fix-check.sh
+```
+
 ## Building for Distribution
 
 Packaged binaries and installers are built with `electron-builder`:
