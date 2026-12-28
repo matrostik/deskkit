@@ -221,9 +221,26 @@ npm run dist:mac
 
 *Note: macOS builds are signed ad hoc (`"identity": "-"`), so the app is signed as `local.deskkit.app` and macOS matches its privacy permissions to it. Without that, the app keeps Electron's own signature, and permissions granted to DeskKit never apply. There is no Developer ID certificate, so builds are not notarized. Windows binaries are unsigned.*
 
+### Automated Releases (GitHub Actions)
+
+[`.github/workflows/release.yml`](.github/workflows/release.yml) builds both Windows (`x64` NSIS installer + portable `.exe`) and macOS Apple Silicon (`arm64` `.dmg`) packages on GitHub's runners after running `npm test`:
+
+- **Run from GitHub (recommended)**: Open **Actions → Release → Run workflow** and pick a value from the `bump` dropdown:
+  - `none` *(default)* — test build only (no commit, tag, or release). Download `windows` and `macos-arm64` from **Artifacts**.
+  - `current` — tag and release the current `package.json` version without bumping (useful for the first release of a version like `v0.4.0`).
+  - `patch` / `minor` / `major` — bump `package.json` and `package-lock.json`, run tests, build both OS packages with the new version, commit and tag `vX.Y.Z` on `master`, and create a **Draft** release (only pushed if both builds succeed).
+  Once the workflow finishes, open **Releases**, review the **Draft** release, and click **Publish release**.
+- **Or publish from a local tag**: Bump `package.json` and `package-lock.json` (e.g. `npm version patch --no-git-tag-version`), merge into `master`, then push a matching `vX.Y.Z` tag (`git tag v0.4.1 && git push origin v0.4.1`).
+
+**Opening unsigned downloads**:
+- **Windows**: If SmartScreen prompts, click **More info → Run anyway**.
+- **macOS**: Drag DeskKit to `/Applications`. If Gatekeeper blocks it, run `xattr -cr /Applications/DeskKit.app` once. After upgrading, see the privacy permission note in [macOS Build Step](#macos-build-step).
+
 ## Project Structure
 
 ```
+├── .github/workflows/
+│   └── release.yml             # Builds Windows & macOS packages and creates draft releases
 ├── docs/                       # Application plan, research notes, and UI redesign proposals
 │   ├── application-plan.md
 │   ├── monitor-control-research.md
