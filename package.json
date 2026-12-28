@@ -36,7 +36,9 @@
     "mac": {
       "target": "dmg",
       "category": "public.app-category.utilities",
-      "icon": "src/icon.icns"
+      "icon": "src/icon.icns",
+      "identity": "-",
+      "hardenedRuntime": false
     }
   },
   "devDependencies": {

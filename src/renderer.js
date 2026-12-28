@@ -445,7 +445,7 @@ function layoutFixText() {
     case 'starting': return 'Starting…';
     case 'active': return settings.layoutFixAutomatic ? 'On' : 'On, with the hotkey only';
     case 'paused': return `Paused in ${layoutFix.app || 'this app'}`;
-    case 'blocked': return 'Waiting for permission: allow DeskKit in System Settings → Privacy & Security → Accessibility';
+    case 'blocked': return 'Waiting for permission: in System Settings → Privacy & Security → System & App Protection Override (Accessibility before macOS 27.3), add DeskKit with full access';
     case 'error': return layoutFix.error;
     default: return 'Off';
   }
