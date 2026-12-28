@@ -22,6 +22,7 @@ function readDetails({ app, languages }) {
  * - off, or starting until the helper answers
  * - active: watching for text in the wrong layout
  * - paused: not fixing automatically, because of `app`, the app in front
+ * - blocked (macOS): waiting for DeskKit to be allowed under Accessibility; it starts by itself once allowed
  * - error: the helper kept failing; error is safe to show
  * `languages` are the installed ones, as { tag, name, hasDictionary }. Only active and paused have it and `app`.
  *
@@ -32,7 +33,8 @@ function createLayoutFix(options = {}) {
     ...options,
     name: 'Layout fix',
     script: 'windows-layout-fix.ps1',
-    states: ['active', 'paused'],
+    macProgram: 'mac-layout-fix',
+    states: ['active', 'paused', 'blocked'],
     readDetails
   });
   return {

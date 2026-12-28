@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { runLayoutHarness } = require('./helpers/layout-harness');
+const { runLayoutHarness, harnessSkipReason } = require('./helpers/layout-harness');
 
 // The same keys in each layout, including those that are letters in one and punctuation in another.
 const MAPS = {
@@ -70,7 +70,7 @@ function toHarnessCase({ layout, typed, startsTyping = true, ignored = '', mark 
   };
 }
 
-test('layout decider', { skip: process.platform !== 'win32' && 'needs Windows PowerShell' }, async t => {
+test('layout decider', { skip: harnessSkipReason() }, async t => {
   const results = runLayoutHarness(CASES.map(toHarnessCase));
   assert.equal(results.length, CASES.length);
   for (const [index, { name, expected }] of CASES.entries()) {

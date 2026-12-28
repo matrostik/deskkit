@@ -15,6 +15,11 @@ function spawnScript(script) {
   ], { windowsHide: true });
 }
 
+// On macOS the helper is a program compiled by `npm run build:mac`.
+function spawnProgram(program) {
+  return spawn(path.join(SCRIPTS_DIR, program), [], { stdio: ['pipe', 'pipe', 'pipe'] });
+}
+
 function parseMessage(line) {
   try {
     return JSON.parse(line);
@@ -81,7 +86,7 @@ function runHelper({ name, states, start, onState, onEnd, logError, setTimer, cl
     },
     kill() {
       finish();
-      helper.kill(); // Windows removes its keyboard hook together with the process.
+      helper.kill(); // The OS removes the keyboard hook or event tap together with the process.
     }
   };
 }
@@ -114,6 +119,7 @@ function createRestarts({ setTimer, clearTimer, now }) {
 
 /**
  * Keeps one PowerShell helper script running while its feature is on, and restarts it if it crashes.
+ * With `macProgram`, the feature also runs on macOS, where that program speaks the same lines as the script.
  *
  * `name` is the feature's name as people see it. `states` are the states the script may report.
  * `apply(enabled, line)` starts, reconfigures or stops it; `line` is its CONFIG input line.
@@ -123,17 +129,18 @@ function createRestarts({ setTimer, clearTimer, now }) {
 function createWindowsHelper({
   name,
   script,
+  macProgram = null,
   states,
   readDetails = () => ({}),
   platform = process.platform,
-  start = () => spawnScript(script),
+  start = () => (platform === 'darwin' ? spawnProgram(macProgram) : spawnScript(script)),
   onChange = () => {},
   logError = console.error,
   setTimer = setTimeout,
   clearTimer = clearTimeout,
   now = Date.now
 }) {
-  const supported = platform === 'win32';
+  const supported = platform === 'win32' || (platform === 'darwin' && Boolean(macProgram));
   let configLine = null; // null while turned off
   let helper = null;
   const restarts = createRestarts({ setTimer, clearTimer, now });

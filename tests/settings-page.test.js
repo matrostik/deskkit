@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const { DEFAULTS, THEMES, MAIN_TABS, WIN_KEY_LOCK_KEYS, WIN_KEY_LOCK_WHEN, LAYOUT_FIX_HOTKEYS } = require('../src/settings');
+const { DEFAULTS, THEMES, MAIN_TABS, WIN_KEY_LOCK_KEYS, WIN_KEY_LOCK_WHEN, createSettingsModel } = require('../src/settings');
 
 // index.html shows defaults before settings load. These checks stop it drifting from src/settings.js.
 const page = fs.readFileSync(require.resolve('../src/index.html'), 'utf8');
@@ -33,8 +33,9 @@ test('Windows key lock choices match the allowed values', () => {
   assert.deepEqual(valuesOf('winKeyLockWhen'), [...WIN_KEY_LOCK_WHEN]);
 });
 
+// The page lists the Windows hotkeys; on macOS src/renderer.js swaps in the macOS ones (see renderer.test.js).
 test('layout fix hotkey choices match the allowed values', () => {
-  assert.deepEqual(valuesOf('layoutFixHotkey'), [...LAYOUT_FIX_HOTKEYS]);
+  assert.deepEqual(valuesOf('layoutFixHotkey'), [...createSettingsModel('win32').LAYOUT_FIX_HOTKEYS]);
 });
 
 test('port controls match the default ports and names', () => {

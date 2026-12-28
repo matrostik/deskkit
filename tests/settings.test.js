@@ -3,7 +3,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { DEFAULTS, DEFAULT_PORTS, DEFAULT_SHORTCUTS, MAIN_TABS, normalize, validatePatch, migrateLegacySettings, createSettingsStore } = require('../src/settings');
+const { DEFAULT_PORTS, DEFAULT_SHORTCUTS, MAIN_TABS, migrateLegacySettings, createSettingsModel } = require('../src/settings');
+
+// Most cases are the same on every platform; they use the Windows model. The macOS cases are at the end.
+const { DEFAULTS, normalize, validatePatch, createSettingsStore } = createSettingsModel('win32');
 
 test('normalize falls back to defaults for missing or invalid values', () => {
   assert.deepEqual(normalize(null), DEFAULTS);
@@ -62,6 +65,27 @@ test('a paused app or language that cannot be right is refused with a reason', (
   // The length comes first, so a huge list is refused without looking at each name.
   assert.throws(() => validatePatch({ layoutFixPausedApps: new Array(1e6).fill(5) }), /list is full/);
   assert.throws(() => validatePatch({ layoutFixExcludedLanguages: ['he brew'] }), /is not a language/);
+});
+
+test('macOS: the layout fix has its own hotkeys and names apps as Finder does', () => {
+  const mac = createSettingsModel('darwin');
+  assert.equal(mac.DEFAULTS.layoutFixHotkey, 'ctrl-shift-space');
+  assert.deepEqual([...mac.LAYOUT_FIX_HOTKEYS], ['ctrl-shift-space', 'option-shift-space']);
+  assert.ok(mac.DEFAULTS.layoutFixPausedApps.includes('Terminal'));
+  assert.ok(mac.DEFAULTS.layoutFixPausedApps.every(app => !app.endsWith('.exe')));
+  // Ctrl+Option+Space switches input sources on macOS, and Macs have no Pause key.
+  assert.throws(() => mac.validatePatch({ layoutFixHotkey: 'ctrl-alt-space' }), /Invalid layoutFixHotkey/);
+  assert.throws(() => mac.validatePatch({ layoutFixHotkey: 'pause' }), /Invalid layoutFixHotkey/);
+  assert.equal(mac.normalize({ layoutFixHotkey: 'pause' }).layoutFixHotkey, 'ctrl-shift-space');
+
+  assert.deepEqual(mac.validatePatch({ layoutFixPausedApps: ['Visual Studio Code', 'Slack'] }), { layoutFixPausedApps: ['Visual Studio Code', 'Slack'] });
+  assert.throws(() => mac.validatePatch({ layoutFixPausedApps: ['/Applications/Slack.app'] }), /is not an app name such as Terminal/);
+  assert.throws(() => mac.validatePatch({ layoutFixPausedApps: ['Slack', 'slack'] }), /slack is already in the list/);
+  assert.deepEqual(mac.normalize({ layoutFixPausedApps: ['Slack', 'a/b', '', 'Код'] }).layoutFixPausedApps, ['Slack', 'Код']);
+});
+
+test('the Windows model is used on platforms other than macOS', () => {
+  assert.deepEqual(createSettingsModel('linux').DEFAULTS, createSettingsModel('win32').DEFAULTS);
 });
 
 test('ports and shortcuts validation and normalization', () => {

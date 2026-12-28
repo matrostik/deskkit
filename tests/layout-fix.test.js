@@ -64,8 +64,18 @@ test('turning it off stops the helper, and other platforms never start one', () 
   fix.apply({ ...ON, enabled: false });
   assert.equal(helpers[0].killed, true);
 
-  const mac = setup('darwin');
-  mac.fix.apply(ON);
-  assert.equal(mac.fix.supported, false);
-  assert.equal(mac.helpers.length, 0);
+  const linux = setup('linux');
+  linux.fix.apply(ON);
+  assert.equal(linux.fix.supported, false);
+  assert.equal(linux.helpers.length, 0);
+});
+
+test('macOS: runs the same way, and reports when it waits for Accessibility', () => {
+  const { fix, helpers, changes, say } = setup('darwin');
+  assert.equal(fix.supported, true);
+  fix.apply({ ...ON, hotkey: 'ctrl-shift-space', pausedApps: ['Terminal'] });
+  assert.equal(helpers.length, 1);
+  say({ type: 'state', state: 'blocked', app: '', languages: [] });
+  say({ type: 'state', state: 'active', app: '', languages: LANGUAGES });
+  assert.deepEqual(changes.map(status => status.state), ['starting', 'blocked', 'active']);
 });

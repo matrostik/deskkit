@@ -2,11 +2,11 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const { DEFAULTS } = require('../src/settings');
+const { DEFAULTS, createSettingsModel } = require('../src/settings');
 const { loadBridge } = require('./helpers/bridge');
 const { element } = require('./helpers/element');
 
-async function loadRenderer({ brightnessError = null, contrastError = null, inputError = null, initialSettings = {}, prefersDark = null, initialMuted = false, capabilities = {}, unconfirmed = false } = {}) {
+async function loadRenderer({ brightnessError = null, contrastError = null, inputError = null, initialSettings = {}, prefersDark = null, initialMuted = false, capabilities = {}, unconfirmed = false, platform = 'win32' } = {}) {
   const nodes = new Map();
   const get = selector => {
     if (!nodes.has(selector)) nodes.set(selector, element({}, selector.replace('#', '')));
@@ -31,6 +31,10 @@ async function loadRenderer({ brightnessError = null, contrastError = null, inpu
   const portEnableCbs = [15, 16, 17, 18].map(pId => element({ portId: String(pId) }));
   const portNameInputs = [15, 16, 17, 18].map(pId => element({ portId: String(pId) }));
   const shortcutKeyInputs = ['volumeUp', 'volumeDown', 'brightnessUp', 'brightnessDown'].map(sKey => element({ shortcutKey: sKey }));
+  // As in index.html: the Windows hotkeys, each followed by its label.
+  const hotkeyRadios = [['ctrl-alt-space', 'Ctrl+Alt+Space'], ['pause', 'Pause']].map(([value, label]) => (
+    Object.assign(element(), { value, nextElementSibling: { textContent: label } })
+  ));
 
   let settings = { ...DEFAULTS, volumeStep: 3, largeVolumeStep: 9, shortcutVolumeStep: 7, brightnessStep: 2, largeBrightnessStep: 20, contrastStep: 2, largeContrastStep: 15, shortcutsEnabled: true, ...initialSettings };
   const writes = [];
@@ -64,8 +68,8 @@ async function loadRenderer({ brightnessError = null, contrastError = null, inpu
       settings = { ...settings, ...patch, shortcuts: { ...settings.shortcuts, ...patch.shortcuts } };
       return { settings };
     },
-    'app-info': () => ({ name: 'DeskKit', version: '0.0.0', platform: 'win32' })
-  });
+    'app-info': () => ({ name: 'DeskKit', version: '0.0.0', platform })
+  }, platform);
   const document = {
     querySelector: get,
     querySelectorAll: selector => ({
@@ -83,7 +87,8 @@ async function loadRenderer({ brightnessError = null, contrastError = null, inpu
       '.rail-btn': railButtons,
       '.port-enable-cb[data-port-id]': portEnableCbs,
       '.port-name-input[data-port-id]': portNameInputs,
-      '.shortcut-key-input[data-shortcut-key]': shortcutKeyInputs
+      '.shortcut-key-input[data-shortcut-key]': shortcutKeyInputs,
+      'input[name="layoutFixHotkey"]': hotkeyRadios
     })[selector] || [],
     createElement: () => element(), documentElement: element(), body: element(),
     addEventListener(name, callback) { documentListeners[name] = callback; }
@@ -105,7 +110,7 @@ async function loadRenderer({ brightnessError = null, contrastError = null, inpu
   await new Promise(resolve => setImmediate(resolve));
   await new Promise(resolve => setImmediate(resolve));
   return {
-    get, buttons, brightnessButtons, contrastButtons, inputChips, inputs,
+    get, buttons, brightnessButtons, contrastButtons, inputChips, inputs, hotkeyRadios,
     mainTabs, defaultTabRadios, monitorSettings, appSettings, railButtons,
     pressKey: key => documentListeners.keydown({ key }), portEnableCbs, portNameInputs, shortcutKeyInputs,
     writes, muteWrites, brightnessWrites, contrastWrites, inputWrites, powerWrites, settingPatches,
@@ -188,6 +193,29 @@ test('paused apps can be added and removed, and a refused name stays in the box'
   await submit();
   assert.equal(box.value, 'other');
   assert.equal(ui.get('#settings-notice').hidden, false);
+});
+
+test('macOS: the Keyboard section offers macOS hotkeys, app names and the permission state', async () => {
+  const mac = createSettingsModel('darwin');
+  const ui = await loadRenderer({
+    platform: 'darwin', capabilities: { layoutFix: true },
+    initialSettings: { layoutFixHotkey: mac.DEFAULTS.layoutFixHotkey, layoutFixPausedApps: ['Terminal'] }
+  });
+  assert.deepEqual(ui.hotkeyRadios.map(radio => radio.value), [...mac.LAYOUT_FIX_HOTKEYS]);
+  assert.deepEqual(ui.hotkeyRadios.map(radio => radio.nextElementSibling.textContent), ['⌃⇧Space', '⌥⇧Space']);
+  assert.deepEqual(ui.hotkeyRadios.map(radio => radio.checked), [true, false]);
+  ui.hotkeyRadios[1].checked = true;
+  await ui.hotkeyRadios[1].listeners.change();
+
+  const box = ui.get('#layout-fix-app-name');
+  box.value = ' Visual Studio Code ';
+  await ui.get('#layout-fix-add-app').listeners.submit({ preventDefault() {} });
+  assert.deepEqual(ui.settingPatches, [{ layoutFixHotkey: 'option-shift-space' }, { layoutFixPausedApps: ['Terminal', 'Visual Studio Code'] }]);
+
+  ui.push('layout-fix-changed', { state: 'blocked', error: null, app: '', languages: [] });
+  assert.match(ui.get('#layout-fix-status').textContent, /Privacy & Security → Accessibility/);
+  ui.push('layout-fix-changed', { state: 'active', error: null, app: '', languages: LANGUAGES });
+  assert.deepEqual(texts(ui.get('#layout-fix-languages').children[1]), ['Hebrew', 'Hotkey only: macOS has no dictionary for it']);
 });
 
 test('quick changes to a list do not overwrite each other', async () => {

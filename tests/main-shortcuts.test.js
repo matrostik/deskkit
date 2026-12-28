@@ -232,7 +232,7 @@ test('the tray turns layout fix on, and unrelated settings leave it alone', () =
   assert.equal(ui.clickTray('Fix wrong keyboard layout'), true);
   ui.updateSettings({ volumeStep: 4, layoutFixPausedApps: [...DEFAULTS.layoutFixPausedApps] });
   ui.updateSettings({ layoutFixPausedApps: ['A.exe'] });
-  const expected = { enabled: true, automatic: true, pauseFullscreen: true, hotkey: 'ctrl-alt-space', excludedLanguages: [] };
+  const expected = { enabled: true, automatic: true, pauseFullscreen: true, hotkey: DEFAULTS.layoutFixHotkey, excludedLanguages: [] };
   assert.deepEqual(ui.layoutConfigs.map(config => ({ ...config })), [
     { ...expected, pausedApps: DEFAULTS.layoutFixPausedApps },
     { ...expected, pausedApps: ['A.exe'] }

@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { runLayoutHarness } = require('./helpers/layout-harness');
+const { runLayoutHarness, harnessSkipReason } = require('./helpers/layout-harness');
 
 // See RunBuffer in layout-decider-harness.cs for the notation.
 const CASES = [
@@ -20,7 +20,7 @@ const CASES = [
   ['a word too long to keep is unknown until erased', `${'a'.repeat(65)}${'<'.repeat(65)}b`, '>b']
 ];
 
-test('typing buffer', { skip: process.platform !== 'win32' && 'needs Windows PowerShell' }, async t => {
+test('typing buffer', { skip: harnessSkipReason() }, async t => {
   const results = runLayoutHarness(CASES.map(([, actions]) => ({ actions })));
   assert.equal(results.length, CASES.length);
   for (const [index, [name, , expected]] of CASES.entries()) {
@@ -29,6 +29,7 @@ test('typing buffer', { skip: process.platform !== 'win32' && 'needs Windows Pow
 });
 
 // Keys held back during a fix: Windows does not know their state yet, so the helper follows it.
+// Windows only: on macOS each event carries its own modifier flags.
 const SHIFT = 0xA0;
 const MODIFIER_CASES = [
   ['Shift pressed meanwhile', [], ['+a0'], 'shift'],
