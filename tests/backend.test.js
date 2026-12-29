@@ -13,8 +13,9 @@ const HELPERS = {
     const operation = argument(args, '-Operation');
     const requested = operation === 'set' ? Number(argument(args, '-Percent')) : null;
     if (requested !== null) state.write(feature, requested);
+    if (operation === 'mute' || operation === 'unmute') state.write('mute', operation === 'mute' ? 1 : 2);
     const current = state.gone ? null : state[feature];
-    return JSON.stringify({ current, maximum: 100, requested, muted: feature === 'volume' ? false : null });
+    return JSON.stringify({ current, maximum: 100, requested, muted: feature === 'volume' ? state.mute === 1 : null });
   },
   darwin: (state, [, target, command, name, value]) => {
     if (target === 'list') return LISTING;
@@ -28,7 +29,7 @@ const HELPERS = {
 
 function setup(platform, { onWrite, fail } = {}) {
   const state = {
-    volume: 40, brightness: 60, contrast: 70, input: 15, writes: [], gone: false,
+    volume: 40, mute: 2, brightness: 60, contrast: 70, input: 15, writes: [], gone: false,
     write(feature, value) { state.writes.push([feature, value]); (onWrite || (() => { state[feature] = value; }))(state); }
   };
   const logs = [];
@@ -78,6 +79,12 @@ for (const platform of ['win32', 'darwin']) {
     assert.equal(state.writes.length, 1);
   });
 
+  test(`${platform}: mute and unmute report the confirmed mute state`, async () => {
+    const { execute } = setup(platform);
+    assert.equal((await execute({ feature: 'volume', operation: 'mute' })).muted, true);
+    assert.equal((await execute({ feature: 'volume', operation: 'unmute' })).muted, false);
+  });
+
   test(`${platform}: errors are cleaned for display and logged in full`, async () => {
     const stderr = 'Read failed.\nAt C:\\Users\\someone\\windows-volume.ps1:17 char:21\n+ CategoryInfo : x';
     const { execute, logs } = setup(platform, { fail: { error: new Error('exit 1'), stderr } });
@@ -95,10 +102,9 @@ test('Windows supports mute and power', () => {
   assert.deepEqual(setup('win32').capabilities, { mute: true, power: true });
 });
 
-test('macOS declares that it has no mute or power, and refuses both without touching the monitor', async () => {
+test('macOS supports mute and declares that it has no power, refusing power without touching the monitor', async () => {
   const { capabilities, execute, state } = setup('darwin');
-  assert.deepEqual(capabilities, { mute: false, power: false });
-  await assert.rejects(execute({ feature: 'volume', operation: 'mute' }), /Mute is not available on macOS/);
+  assert.deepEqual(capabilities, { mute: true, power: false });
   await assert.rejects(execute({ feature: 'power', operation: 'set', value: 4 }), /Power control is not available on macOS/);
   assert.deepEqual(state.writes, []);
 });

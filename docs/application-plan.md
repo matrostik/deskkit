@@ -11,7 +11,7 @@ Status: v0.4.0 shipped; KVM/USB handoff and replacement-Mac validation still pen
 - **Connection preference:** test the existing KCEVE first. For a direct comparison, use Windows DisplayPort and Mac USB-C when the hardware supports them. Exact compatibility and refresh rates require testing; no cable purchase is assumed.
 - **Windows evidence:** DDC speaker-volume read/write and mute/unmute succeeded through the current setup, with the original volume and mute state restored. Windows packages (NSIS installer and portable x64) are configured in `package.json`; binaries are unsigned.
 - **Implementation (as of v0.4.0, commit `90a846c`):**
-  - **Monitor controls:** Volume (`VCP 0x62`), Brightness (`VCP 0x10`), Contrast (`VCP 0x12`), and Input switching (`VCP 0x60`) are implemented on both Windows (`dxva2` via `scripts/windows-volume.ps1`) and macOS Apple Silicon (bundled MIT-licensed `vendor/m1ddc`). Mute (`VCP 0x8D`) and Standby/Power (`VCP 0xD6`) are implemented on Windows only and automatically disabled on macOS `m1ddc`.
+  - **Monitor controls:** Volume (`VCP 0x62`), Mute (`VCP 0x8D`), Brightness (`VCP 0x10`), Contrast (`VCP 0x12`), and Input switching (`VCP 0x60`) are implemented on both Windows (`dxva2` via `scripts/windows-volume.ps1`) and macOS Apple Silicon (bundled MIT-licensed `vendor/m1ddc`). Standby/Power (`VCP 0xD6`) is implemented on Windows only and automatically disabled on macOS `m1ddc`.
   - **System volume sync & media keys:** enabled by default with alignment policy (when sync starts, the lower volume wins and both mute if either is muted). Windows uses bidirectional sync via `scripts/windows-audio-listener.ps1`. macOS polls output volume and falls back to the compiled `scripts/mac-media-keys` Swift helper on HDMI outputs without system volume (requires Input Monitoring; prompts once with an **Open Settings** button).
   - **Global shortcuts:** customizable Electron accelerators for Volume Up/Down and Brightness Up/Down with automatic `+Shift` fine-step variants, conflict refusal/reporting, and live footer hints (`src/shortcuts.js`, `src/shortcut-bindings.js`).
   - **Windows key lock (Windows):** **Gaming** section and titlebar/tray toggle powered by `scripts/windows-key-lock.ps1` + `scripts/windows-key-lock.cs` (using shared `scripts/windows-foreground.cs` and `src/windows-helper.js`). Blocks left, right, or both Windows keys either in full-screen apps or always.
@@ -107,7 +107,7 @@ See [monitor-control-research.md](monitor-control-research.md) for protocol deta
 ### Shipped (through v0.4.0)
 
 1. Hardware volume (`VCP 0x62`), brightness (`VCP 0x10`), and contrast (`VCP 0x12`) sliders with customizable fine/large/shortcut steps, presets, arrow keys, and mouse wheel support on Windows and macOS Apple Silicon.
-2. Hardware mute/unmute (`VCP 0x8D`) and standby/power (`VCP 0xD6`) on Windows (automatically disabled with explanation on macOS `m1ddc`).
+2. Hardware mute/unmute (`VCP 0x8D`) on both Windows and macOS `m1ddc`, and standby/power (`VCP 0xD6`) on Windows (automatically disabled with explanation on macOS `m1ddc`).
 3. Input switching (`VCP 0x60`) for DisplayPort 1 (`15`), DisplayPort 2 (`16`), HDMI 1 (`17`), and USB-C (`18`) with show/hide toggles and custom labels (up to 24 characters).
 4. System volume sync with alignment policy (lower volume wins, both mute if either is muted): bidirectional listener on Windows; output polling + `mac-media-keys` Swift helper fallback on macOS.
 5. Customizable global shortcuts (Volume/Brightness Up/Down + automatic `+Shift` fine-step variants) with conflict reporting and live footer hints.
@@ -116,7 +116,7 @@ See [monitor-control-research.md](monitor-control-research.md) for protocol deta
 
 ### Later, separately validated features
 
-- Hardware mute (`0x8D`) and standby/power (`0xD6`) on macOS (not currently exposed through `m1ddc`).
+- Standby/power (`0xD6`) on macOS (not currently exposed through `m1ddc`).
 - Automated KVM / USB handoff acceptance and dedicated two-host switch shortcut/button workflow (beyond manual `VCP 0x60` port switching).
 - Brightness keys on the Mac keyboard.
 - Picture-by-picture audio source, KVM, or proprietary LG settings only after their protocols are established for the exact model.
@@ -178,7 +178,7 @@ Keep raw transport operations internal. `src/backend.js` validates requests via 
 ### Control policy
 
 - Read/write `VCP 0x62` (volume), `0x10` (brightness), and `0x12` (contrast) as 0–100 levels, validating reported maximums and retrying transient DDC/CI errors and glitched readbacks.
-- Probe/control mute `VCP 0x8D` on Windows (`1` mute, `2` unmute) and standby/power `VCP 0xD6` (`4` standby). Keep them disabled on macOS `m1ddc`.
+- Probe/control mute `VCP 0x8D` (`1` mute, `2` unmute) on both Windows and macOS `m1ddc`, and standby/power `VCP 0xD6` (`4` standby) on Windows only (keep power disabled on macOS `m1ddc`).
 - Serialize operations per feature in `src/monitor-controller.js`, merging bursts of rapid changes so only the latest target is written.
 - Treat `input` and `power` switches as unconfirmed when the monitor stops answering after handoff; do not blindly retry input switches.
 - Keep system-volume sync alignment non-amplifying: when sync starts, the lower volume wins and both sides mute if either is muted.
@@ -188,7 +188,7 @@ Keep raw transport operations internal. `src/backend.js` validates requests via 
 
 ### 1. Hardware feasibility: complete for core DDC/CI controls
 
-Volume (`0x62`), brightness (`0x10`), contrast (`0x12`), and input switching (`0x60`) are implemented on both Windows and macOS Apple Silicon; mute (`0x8D`) and standby/power (`0xD6`) are implemented on Windows.
+Volume (`0x62`), mute (`0x8D`), brightness (`0x10`), contrast (`0x12`), and input switching (`0x60`) are implemented on both Windows and macOS Apple Silicon; standby/power (`0xD6`) is implemented on Windows.
 
 ### 2. Backends and resilience: complete (v0.4.0)
 
