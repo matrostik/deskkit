@@ -17,7 +17,7 @@ Repository: [https://github.com/matrostik/deskkit](https://github.com/matrostik/
 - **Customizable Global Shortcuts**: Configure Electron accelerators for Volume Up/Down and Brightness Up/Down. `+Shift` fine-step variants are registered automatically unless another binding already claims that combo. Invalid, duplicate, or taken shortcuts are refused or reported in Settings without breaking working bindings, and active shortcuts are shown live in the footer.
 - **Windows Key Lock** (Windows): Blocks the left, right, or both Windows keys while you play, either only while a full-screen app is in front or for as long as the lock is on. Toggle it from the titlebar or tray. It is off by default, and quitting DeskKit always unblocks the keys.
 - **Layout Fix** (Windows and macOS): Notices when you typed a word in the wrong keyboard layout, such as `ghbdsn` for `привіт`, replaces it when you press Space, and switches the keyboard. A hotkey undoes a fix or converts any word. It is off by default.
-- **Platform Capability Detection**: Features unavailable on the current OS (such as hardware mute and standby/power on macOS `m1ddc`) are automatically disabled with an explanation.
+- **Platform Capability Detection**: Features unavailable on the current OS (such as standby/power on macOS `m1ddc`) are automatically disabled with an explanation.
 - **Titlebar Quick Actions & Themes**: Toggle Light/Dark mode and (on Windows) the Windows key lock right from the titlebar. Supports **System**, **Light**, and **Dark** themes.
 - **System Tray & Single-Instance Lifecycle**: Closing the window hides DeskKit to the tray. Right-click the tray icon to open the window, use the Monitor section (global shortcuts, system-volume sync, Monitor settings), Gaming section on Windows (Windows key lock, keys to block, when to block, Open Gaming), Keyboard section (layout fix, Open Keyboard), switch appearance, open Settings, or quit. A single-instance lock prevents duplicate windows, and *Launch at login* stays aligned with the OS setting as source of truth.
 - **Persistent Settings & Legacy Migration**: Preferences are stored in Electron's `userData/settings.json`. On first run, if no DeskKit settings file exists, DeskKit automatically copies an existing `Monitron` / `monitron` `settings.json` without removing the old file.
@@ -32,7 +32,7 @@ Repository: [https://github.com/matrostik/deskkit](https://github.com/matrostik/
 | Brightness (`VCP 0x10`) | Yes | Yes |
 | Contrast (`VCP 0x12`) | Yes | Yes |
 | Input switch (`VCP 0x60`) | Yes | Yes |
-| Mute (`VCP 0x8D`) | Yes | No |
+| Mute (`VCP 0x8D`) | Yes | Yes |
 | Standby / Power (`VCP 0xD6`) | Yes | No |
 | System volume sync | Yes (`windows-audio-listener.ps1`) | Yes (volume polling + `mac-media-keys` fallback) |
 | Global shortcuts | Yes | Yes |

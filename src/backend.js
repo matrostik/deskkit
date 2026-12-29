@@ -22,7 +22,7 @@ const PLATFORMS = Object.freeze({
   darwin: {
     name: 'macOS Apple Silicon (m1ddc)',
     systemName: 'macOS',
-    capabilities: { mute: false, power: false },
+    capabilities: { mute: true, power: false },
     helper: M1DDC_PATH,
     missingHelper: 'Build the macOS helper with npm run build:mac',
     create: createMacBackend
@@ -36,9 +36,9 @@ const UNSUPPORTED = Object.freeze({
 });
 
 // Run a helper program and resolve to its output, or reject with whatever it said went wrong.
-function createHelperRunner({ helper, missingHelper }, exec) {
+function createHelperRunner({ helper, missingHelper }, runFile) {
   return args => new Promise((resolve, reject) => {
-    exec(helper, args, { timeout: COMMAND_TIMEOUT_MS, windowsHide: true }, (error, stdout, stderr) => {
+    runFile(helper, args, { timeout: COMMAND_TIMEOUT_MS, windowsHide: true }, (error, stdout, stderr) => {
       if (!error) return resolve(stdout);
       if (error.code === 'ENOENT' && missingHelper) return reject(new Error(missingHelper));
       const output = stderr.trim() || stdout.trim();
@@ -73,7 +73,7 @@ function isValidReading(reading, { feature, operation }) {
  */
 function createMonitorBackend({ platform = process.platform, exec = execFile, logError = console.error } = {}) {
   const definition = PLATFORMS[platform] || UNSUPPORTED;
-  const adapter = definition.create(createHelperRunner(definition, exec));
+  const adapter = definition.create(createHelperRunner(definition, exec), { logError });
 
   async function execute(request) {
     try {

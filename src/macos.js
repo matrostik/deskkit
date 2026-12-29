@@ -4,12 +4,17 @@ const { parseRequest } = require('./operations');
 // m1ddc names for each feature (VCP 0x62 volume, 0x10 luminance, 0x12 contrast, 0x60 input).
 const M1DDC_FEATURE = Object.freeze({ volume: 'volume', brightness: 'luminance', contrast: 'contrast', input: 'input' });
 const EXPECTED_MAXIMUM = 100;
+const MUTE_ON = 1;
+const MUTE_OFF = 2;
 const READ_ATTEMPTS = 4;
 const READ_DELAY_MS = 60;
 // The monitor occasionally drops a write outright, so a write that never reads back is re-sent once.
 const WRITE_ATTEMPTS = 2;
+const DISPLAY_CACHE_TTL_MS = 10000;
+const MUTE_CACHE_TTL_MS = 5000;
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const isMuteValue = value => value === MUTE_ON || value === MUTE_OFF;
 
 async function findDisplayId(run) {
   const list = await run(['display', 'list', 'detailed']);
@@ -44,8 +49,8 @@ function createFeatureAccess(run, { id, name, delay }) {
   };
 }
 
-async function setLevel(access, { feature, current, target, maximum }) {
-  let level = current;
+async function setLevel(access, { feature, target, maximum }) {
+  let level = null;
   for (let attempt = 0; attempt < WRITE_ATTEMPTS && level !== target; attempt++) {
     await access.write(target);
     level = await access.readUntil('get', value => value === target);
@@ -66,25 +71,127 @@ async function switchInput(access, { current, target }) {
   }
 }
 
-function createMacBackend(run, { delay = pause } = {}) {
+async function readMute(muteAccess) {
+  try {
+    const value = await muteAccess.readUntil('get', isMuteValue);
+    return { value: isMuteValue(value) ? value : null, error: null };
+  } catch (error) {
+    return { value: null, error };
+  }
+}
+
+async function setMute(muteAccess, { currentMute, targetMute }) {
+  let value = currentMute;
+  for (let attempt = 0; attempt < WRITE_ATTEMPTS && value !== targetMute; attempt++) {
+    await muteAccess.write(targetMute);
+    value = await muteAccess.readUntil('get', reply => reply === targetMute);
+  }
+  if (value !== targetMute) throw new Error('Mute was sent but could not be confirmed');
+  return value;
+}
+
+function createDisplayCache({ run, now }) {
+  let displayId = null;
+  let displayCheckedAt = -Infinity;
+  const maximums = new Map();
+  let muted = null;
+  let mutedAt = -Infinity;
+
+  function reset() {
+    displayId = null;
+    displayCheckedAt = -Infinity;
+    maximums.clear();
+    muted = null;
+    mutedAt = -Infinity;
+  }
+
+  return {
+    reset,
+    async resolveDisplayId() {
+      const currentTime = now();
+      if (!displayId || currentTime - displayCheckedAt >= DISPLAY_CACHE_TTL_MS) {
+        const nextId = await findDisplayId(run);
+        if (nextId !== displayId) reset();
+        displayId = nextId;
+        displayCheckedAt = currentTime;
+      }
+      return displayId;
+    },
+    async resolveMaximum(access, feature, isLevel) {
+      if (maximums.has(feature)) return maximums.get(feature);
+      const maximum = await access.readUntil('max', value => isLevel ? value === EXPECTED_MAXIMUM : value > 0);
+      if ((isLevel && maximum !== EXPECTED_MAXIMUM) || maximum <= 0) {
+        throw new Error(`Unsupported or unverified ${feature} range`);
+      }
+      maximums.set(feature, maximum);
+      return maximum;
+    },
+    getFreshMuted() {
+      return now() - mutedAt < MUTE_CACHE_TTL_MS ? { hit: true, value: muted } : { hit: false, value: null };
+    },
+    setMuted(value) {
+      muted = value;
+      mutedAt = now();
+    }
+  };
+}
+
+async function resolveVolumeMute({ cache, muteAccess, operation, isMute, logError }) {
+  const cached = cache.getFreshMuted();
+  if (operation === 'set' && cached.hit && cached.value !== true) return cached.value;
+  const { value: readValue, error } = await readMute(muteAccess);
+  let muteValue = readValue;
+  if (isMute) {
+    if (muteValue === null) throw new Error('Monitor mute is unavailable', error ? { cause: error } : undefined);
+    const targetMute = operation === 'mute' ? MUTE_ON : MUTE_OFF;
+    muteValue = await setMute(muteAccess, { currentMute: muteValue, targetMute });
+  } else if (error) {
+    logError('Monitor mute read failed:', error.message);
+  }
+  const nextMuted = muteValue === null ? null : muteValue === MUTE_ON;
+  cache.setMuted(nextMuted);
+  return nextMuted;
+}
+
+function createMacBackend(run, { delay = pause, now = Date.now, logError = console.error } = {}) {
+  const cache = createDisplayCache({ run, now });
+
   return async raw => {
     const { feature, operation, value: target } = parseRequest(raw);
     const name = M1DDC_FEATURE[feature];
-    if (!name || !['read', 'set'].includes(operation)) throw new Error(`${feature} ${operation} is not supported on macOS.`);
-
-    const access = createFeatureAccess(run, { id: await findDisplayId(run), name, delay });
-    const isLevel = feature !== 'input';
-    const maximum = await access.readUntil('max', value => isLevel ? value === EXPECTED_MAXIMUM : value > 0);
-    let current = await access.readUntil('get', value => value <= maximum);
-    if ((isLevel && maximum !== EXPECTED_MAXIMUM) || current > maximum) {
-      throw new Error(`Unsupported or unverified ${feature} range`);
+    const isMute = operation === 'mute' || operation === 'unmute';
+    if (!name || (!['read', 'set'].includes(operation) && !(feature === 'volume' && isMute))) {
+      throw new Error(`${feature} ${operation} is not supported on macOS.`);
     }
-    if (operation === 'read') return { current, maximum, requested: null };
 
-    current = isLevel
-      ? await setLevel(access, { feature, current, target, maximum })
-      : await switchInput(access, { current, target });
-    return { current, maximum, requested: target };
+    try {
+      const id = await cache.resolveDisplayId();
+      const access = createFeatureAccess(run, { id, name, delay });
+      const isLevel = feature !== 'input';
+      const maximum = await cache.resolveMaximum(access, feature, isLevel);
+
+      let current;
+      if (operation === 'set' && isLevel) {
+        current = await setLevel(access, { feature, target, maximum });
+      } else {
+        current = await access.readUntil('get', value => value <= maximum);
+        if (current > maximum) throw new Error(`Unsupported or unverified ${feature} range`);
+        if (operation === 'set') {
+          current = await switchInput(access, { current, target });
+          cache.reset();
+        }
+      }
+
+      const requested = operation === 'set' ? target : null;
+      if (feature !== 'volume') return { current, maximum, requested };
+
+      const muteAccess = createFeatureAccess(run, { id, name: 'mute', delay });
+      const muted = await resolveVolumeMute({ cache, muteAccess, operation, isMute, logError });
+      return { current, maximum, requested, muted };
+    } catch (error) {
+      cache.reset();
+      throw error;
+    }
   };
 }
 
