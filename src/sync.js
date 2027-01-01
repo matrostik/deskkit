@@ -45,12 +45,55 @@ function readMacVolumeWithOsascript() {
 
 const WINDOWS_QUIT_TIMEOUT_MS = 500;
 
-// Runs one Windows listener process. `onEnd` gets the reason, once, if it stops by itself.
-// Neither callback is called after `quit()`.
-function runWindowsListener({ start, onReading, onEnd, logError, setTimer }) {
+const MONITOR = 'monitor';
+const OTHER_OUTPUT = 'output';
+const UNCERTAIN = 'uncertain';
+
+// LG's id in the data every display has about itself. Drivers report its two bytes in either order.
+const LG_MANUFACTURER_IDS = [0x1e6d, 0x6d1e];
+// The monitor may not answer yet right after a wake-up, so ask again.
+const MONITOR_CHECK_DELAYS_MS = [3000, 10000];
+
+// Whose volume an output has: the monitor's that DeskKit controls, or its own. Names do not count: people can change
+// them, and some drivers call every display "NVIDIA Output". An output that could not be described counts as the
+// monitor, so sync keeps working.
+function classifyOutput({ isDisplay, manufacturer }) {
+  if (typeof isDisplay !== 'boolean') return MONITOR;
+  if (!isDisplay) return OTHER_OUTPUT;
+  if (typeof manufacturer !== 'number') return UNCERTAIN;
+  return LG_MANUFACTURER_IDS.includes(manufacturer) ? MONITOR : OTHER_OUTPUT;
+}
+
+/**
+ * Decides whether a display output is the monitor's when its driver does not tell. It is if the monitor answers,
+ * which it does only while it is the one active display. Until then, treat the output like any other.
+ *
+ * `isCurrent()` tells whether the output is still in use. `onDecision(isMonitor)` may be called with false first and
+ * with true later.
+ */
+async function identifyMonitor({ hasMonitor, isCurrent, onDecision, logError, setTimer }, attempt = 0) {
+  let isMonitor = false;
+  try {
+    isMonitor = await hasMonitor();
+  } catch (error) {
+    logError('Could not check for the monitor:', error.message);
+  }
+  if (!isCurrent()) return;
+  if (isMonitor || attempt === 0) onDecision(isMonitor);
+  if (isMonitor || attempt >= MONITOR_CHECK_DELAYS_MS.length) return;
+  setTimer(() => {
+    if (isCurrent()) identifyMonitor({ hasMonitor, isCurrent, onDecision, logError, setTimer }, attempt + 1);
+  }, MONITOR_CHECK_DELAYS_MS[attempt]);
+}
+
+// Runs one Windows listener process. `onReading` gets volumes of the monitor's output, and `onOutputReading` those of
+// any other. `onEnd` gets the reason, once, if it stops by itself. No callback is called after `quit()`.
+function runWindowsListener({ start, onReading, onOutputReading, hasMonitor, onEnd, logError, setTimer }) {
   const child = start();
   let active = true;
-  let connection = null; // The device DeskKit last heard about, as numbered by the script.
+  let connection = null; // The output DeskKit last heard about, as numbered by the script.
+  let owner = null; // Whose volume it has: MONITOR, OTHER_OUTPUT or UNCERTAIN.
+  let latest = null; // Its last { volume, muted }.
 
   // A failed start can report both 'error' and 'close', so only the first one counts.
   const end = reason => {
@@ -62,10 +105,37 @@ function runWindowsListener({ start, onReading, onEnd, logError, setTimer }) {
     if (child.stdin.writable) child.stdin.write(`${line}\n`);
   };
 
+  const report = isInitial => {
+    if (owner === MONITOR) onReading(latest.volume, latest.muted, isInitial);
+    else if (owner === OTHER_OUTPUT) onOutputReading(latest.volume, latest.muted);
+  };
+
+  const identify = () => {
+    const identified = connection;
+    identifyMonitor({
+      hasMonitor,
+      logError,
+      setTimer,
+      isCurrent: () => active && connection === identified,
+      onDecision(isMonitor) {
+        owner = isMonitor ? MONITOR : OTHER_OUTPUT;
+        report(true);
+      }
+    });
+  };
+
   readMessages(child.stdout, message => {
     if (!active || typeof message.volume !== 'number') return;
-    if (message.type === 'init') connection = message.connection;
-    onReading(message.volume, Boolean(message.muted), message.type === 'init');
+    // The monitor's volume does not depend on what Windows accepted, so only another output shows it.
+    if (message.type === 'refused' && owner !== OTHER_OUTPUT) return;
+    const isInitial = message.type === 'init';
+    latest = { volume: message.volume, muted: Boolean(message.muted) };
+    if (isInitial) {
+      connection = message.connection;
+      owner = classifyOutput(message);
+    }
+    if (isInitial && owner === UNCERTAIN) identify();
+    else report(isInitial);
   });
   child.stderr.on('data', chunk => logError('Windows audio listener:', chunk.toString().trim()));
   child.stdin.on('error', error => logError('Could not reach the Windows audio listener:', error.message));
@@ -74,8 +144,12 @@ function runWindowsListener({ start, onReading, onEnd, logError, setTimer }) {
 
   return {
     // Names the device the change is meant for, so the script can ignore it if another one has been connected since.
-    change(command) {
-      if (connection !== null) send(`${command} ${connection}`);
+    // `target` is whose volume it is meant for, because the output may have changed since.
+    // Returns whether it was sent.
+    change(target, command) {
+      if (connection === null || owner !== target) return false;
+      send(`${command} ${connection}`);
+      return true;
     },
     quit() {
       active = false;
@@ -88,6 +162,9 @@ function runWindowsListener({ start, onReading, onEnd, logError, setTimer }) {
 // Keeps the Windows listener script running. The script itself follows device changes.
 function createWindowsAudioSync({
   onVolumeChange = () => {},
+  onOutputVolumeChange = () => {},
+  onUnavailable = () => {},
+  hasMonitor = async () => true,
   start = () => spawnScript('windows-audio-listener.ps1'),
   logError = console.error,
   setTimer = setTimeout,
@@ -100,13 +177,17 @@ function createWindowsAudioSync({
   function failed(reason) {
     listener = null;
     logError('Windows audio listener stopped:', reason);
-    if (!restarts.schedule(launch)) logError('Windows audio listener keeps failing. Turn volume sync off and on to try again.');
+    if (restarts.schedule(launch)) return;
+    logError('Windows audio listener keeps failing. Turn volume sync off and on to try again.');
+    onUnavailable();
   }
 
   function launch() {
     restarts.started();
     try {
-      listener = runWindowsListener({ start, onReading: onVolumeChange, onEnd: failed, logError, setTimer });
+      listener = runWindowsListener({
+        start, onReading: onVolumeChange, onOutputReading: onOutputVolumeChange, hasMonitor, onEnd: failed, logError, setTimer
+      });
     } catch (error) {
       failed(error.message);
     }
@@ -115,9 +196,13 @@ function createWindowsAudioSync({
   launch();
 
   // Changes sent while no device is connected are dropped: the volumes are aligned again when one is.
+  // The first two change the monitor's output, and the others any other output, but only while it is in use.
+  // The others return whether the change was sent.
   return {
-    setOsVolume: volume => listener?.change(`SET ${Math.round(volume)}`),
-    setOsMute: muted => listener?.change(`MUTE ${Boolean(muted)}`),
+    setOsVolume: volume => listener?.change(MONITOR, `SET ${Math.round(volume)}`),
+    setOsMute: muted => listener?.change(MONITOR, `MUTE ${Boolean(muted)}`),
+    setOutputVolume: volume => listener?.change(OTHER_OUTPUT, `SET ${Math.round(volume)}`) ?? false,
+    setOutputMute: muted => listener?.change(OTHER_OUTPUT, `MUTE ${Boolean(muted)}`) ?? false,
     stop() {
       restarts.reset();
       listener?.quit();

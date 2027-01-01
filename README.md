@@ -12,14 +12,15 @@ Repository: [https://github.com/matrostik/deskkit](https://github.com/matrostik/
 - **Input Source Switching & Custom Port Labels**: Switch between DisplayPort 1 (`15`), DisplayPort 2 (`16`), HDMI 1 (`17`), and USB-C (`18`) via `VCP 0x60`. Show/hide individual ports and assign custom friendly names (up to 24 characters).
 - **Display Standby / Power Control**: Put the display into low-power standby mode (`VCP 0xD6`) with one click (Windows).
 - **System Volume Sync & Alignment**: Keeps monitor volume and mute aligned with the OS volume (enabled by default). When sync starts, the lower of the two volumes wins (and both mute if either is muted) so the monitor never jumps louder.
-  - **Windows**: Bidirectional sync via `scripts/windows-audio-listener.ps1`. It reconnects, and aligns the volumes again, when the default output device changes or returns after sleep.
+  - **Windows**: Bidirectional sync via `scripts/windows-audio-listener.ps1`. It reconnects, and aligns the volumes again, when the default output device changes or returns after sleep. While another output, such as a headset, is in use, the volume card, mute and volume shortcuts control that output's Windows volume instead and the monitor's volume is left alone. This works without a supported monitor too.
   - **macOS**: Polls macOS output volume; when the HDMI output has no system volume control, falls back to the compiled `scripts/mac-media-keys` Swift helper to listen for keyboard volume keys (requires Input Monitoring permission).
 - **Customizable Global Shortcuts**: Configure Electron accelerators for Volume Up/Down and Brightness Up/Down. `+Shift` fine-step variants are registered automatically unless another binding already claims that combo. Invalid, duplicate, or taken shortcuts are refused or reported in Settings without breaking working bindings, and active shortcuts are shown live in the footer.
+- **Audio Device Switching** (Windows): Lists the connected outputs and microphones and switches between them from the **Sound** section, the tray, or a global shortcut per device.
 - **Windows Key Lock** (Windows): Blocks the left, right, or both Windows keys while you play, either only while a full-screen app is in front or for as long as the lock is on. Toggle it from the titlebar or tray. It is off by default, and quitting DeskKit always unblocks the keys.
 - **Layout Fix** (Windows and macOS): Notices when you typed a word in the wrong keyboard layout, such as `ghbdsn` for `привіт`, replaces it when you press Space, and switches the keyboard. A hotkey undoes a fix or converts any word. It is off by default.
 - **Platform Capability Detection**: Features unavailable on the current OS (such as standby/power on macOS `m1ddc`) are automatically disabled with an explanation.
 - **Titlebar Quick Actions & Themes**: Toggle Light/Dark mode and (on Windows) the Windows key lock right from the titlebar. Supports **System**, **Light**, and **Dark** themes.
-- **System Tray & Single-Instance Lifecycle**: Closing the window hides DeskKit to the tray. Right-click the tray icon to open the window, use the Monitor section (global shortcuts, system-volume sync, Monitor settings), Gaming section on Windows (Windows key lock, keys to block, when to block, Open Gaming), Keyboard section (layout fix, Open Keyboard), switch appearance, open Settings, or quit. A single-instance lock prevents duplicate windows, and *Launch at login* stays aligned with the OS setting as source of truth.
+- **System Tray & Single-Instance Lifecycle**: Closing the window hides DeskKit to the tray. Right-click the tray icon to open the window, use the Monitor section (global shortcuts, system-volume sync, Monitor settings), Sound section on Windows (output, microphone, Open Sound), Gaming section on Windows (Windows key lock, keys to block, when to block, Open Gaming), Keyboard section (layout fix, Open Keyboard), switch appearance, open Settings, or quit. A single-instance lock prevents duplicate windows, and *Launch at login* stays aligned with the OS setting as source of truth.
 - **Persistent Settings & Legacy Migration**: Preferences are stored in Electron's `userData/settings.json`. On first run, if no DeskKit settings file exists, DeskKit automatically copies an existing `Monitron` / `monitron` `settings.json` without removing the old file.
 - **Resilient DDC/CI Control & Error Handling**: Serializes bursts of changes per feature, retries transient DDC/CI errors and glitched readbacks, and strips PowerShell/Electron wrapper noise from UI notices.
 - **Hardware Diagnostics**: Includes a read-only probe script (`npm run probe`) plus **Config folder** and **Copy diagnostics** actions in **Settings → About**.
@@ -36,6 +37,7 @@ Repository: [https://github.com/matrostik/deskkit](https://github.com/matrostik/
 | Standby / Power (`VCP 0xD6`) | Yes | No |
 | System volume sync | Yes (`windows-audio-listener.ps1`) | Yes (volume polling + `mac-media-keys` fallback) |
 | Global shortcuts | Yes | Yes |
+| Audio device switching | Yes (`windows-audio-devices.ps1`) | No |
 | Windows key lock | Yes | No |
 | Layout fix | Yes | Yes (`mac-layout-fix`) |
 | Launch at login | Yes | Yes |
@@ -85,6 +87,7 @@ npm start
 The side rail on the left switches between these sections:
 
 - **Monitor**: The monitor's name, connection status, and controls. The refresh and gear buttons beside the name re-read the monitor and open **Monitor settings**.
+- **Sound** (Windows): The computer's audio devices.
 - **Gaming** (Windows): The Windows key lock.
 - **Keyboard**: The layout fix.
 - **Settings**: Settings for DeskKit itself. **Settings…** in the tray menu opens this too.
@@ -104,7 +107,7 @@ Open from the gear button beside the monitor's name:
 
 1. **General**:
    - **Default monitor tab**: `All`, `Audio`, `Picture`, or `Inputs`.
-   - **Sync with system volume**: Follow the computer's volume and media keys (on by default).
+   - **Sync with system volume**: Follow the computer's volume and media keys (on by default). On Windows, the volume card then controls whichever output is in use. When off, it always controls the monitor.
    - **Connection**: Target display, DDC/CI VCP protocol codes, and active platform backend.
 
 2. **Steps**:
@@ -119,6 +122,15 @@ Open from the gear button beside the monitor's name:
 4. **Shortcuts**:
    - **Global hotkeys**: Toggle *Enable global shortcuts* (off by default).
    - **Key bindings**: Customize Electron accelerators for Volume Up (`CommandOrControl+Alt+Up`), Volume Down (`CommandOrControl+Alt+Down`), Brightness Up (`CommandOrControl+Alt+Right`), and Brightness Down (`CommandOrControl+Alt+Left`). Adding `Shift` automatically binds the fine-step version unless already claimed by another shortcut.
+
+### Sound (Windows)
+
+- **Output** and **Microphone**: Click a connected device to use it. This changes both the default device and the default communications device, so calls move too. Apps set to a device of their own keep using it.
+- **Set shortcut**: Click it and press the keys. They need `Ctrl`, `Alt` or `Win`, except for `F1`–`F24`. These shortcuts work even when *Enable global shortcuts* is off. One output and one microphone can share a shortcut, which then switches both. A tray notification says what happened; Windows may hide it while a full-screen app is in front.
+- **Rename**: A name of up to 24 characters, used only in DeskKit. Leave it empty to go back to the Windows name.
+- A disconnected device stays in the list if it has a shortcut. DeskKit recognizes it when it returns, even if Windows gives it a new ID, unless two connected devices have the same name.
+
+Windows has no documented way to change the default device, so DeskKit uses the same internal interface as other audio switchers (`IPolicyConfig`). If a Windows update breaks it, DeskKit says that switching failed, and **Windows sound settings…** opens the system's own page.
 
 ### Gaming (Windows)
 
@@ -253,6 +265,9 @@ npm run dist:mac
 │   ├── mac-media-keys.swift    # macOS keyboard volume key listener (CGEvent tap)
 │   ├── mac-typing-buffer.swift # macOS twin of windows-typing-buffer.cs
 │   ├── probe-volume.ps1        # Read-only Windows DDC/CI probe script
+│   ├── windows-audio-devices.ps1 # Audio device helper: input and output
+│   ├── windows-audio-devices.cs # Lists audio devices & changes the default ones
+│   ├── windows-audio-interfaces.cs # Windows audio definitions shared by both audio helpers
 │   ├── windows-audio-listener.ps1 # Windows system volume/mute sync listener: input and output
 │   ├── windows-audio-listener.cs # Follows the volume of the default output device
 │   ├── windows-foreground.cs   # Full-screen app check shared by the keyboard helpers
@@ -264,7 +279,9 @@ npm run dist:mac
 │   ├── windows-key-lock.cs     # Windows key blocking helper: low-level keyboard hook
 │   └── windows-volume.ps1      # Windows DDC/CI monitor control script (dxva2.dll)
 ├── src/                        # Electron application source
+│   ├── audio-devices.js        # Audio device list, matching of saved devices & switching
 │   ├── backend.js              # Unified platform backend interface & capability checks
+│   ├── device-shortcuts.js     # Global shortcuts of audio devices & their conflicts
 │   ├── errors.js               # Error message sanitization for UI notices
 │   ├── index.html              # Application markup, side rail sections & tabbed settings UI
 │   ├── layout-fix.js           # Layout fix configuration & states
@@ -279,11 +296,13 @@ npm run dist:mac
 │   ├── settings.js             # Settings defaults, normalization, validation & migration
 │   ├── shortcut-bindings.js    # Accelerator parsing, +Shift expansion & display formatting
 │   ├── shortcuts.js            # Global shortcut registration & conflict reporting
+│   ├── sound-view.js           # Sound section: device lists, renaming & shortcut recording
 │   ├── style.css               # Tactile instrument light/dark theme stylesheet
 │   ├── sync.js                 # OS audio sync & macOS media key integration
 │   ├── volume.js               # Level/volume calculations and clamping
+│   ├── volume-router.js        # Sends volume changes to the monitor or to another output in use
 │   ├── win-key-lock.js         # Windows key lock configuration & states
-│   ├── windows-helper.js       # Starts, restarts & reports on background keyboard helpers (Windows & macOS)
+│   ├── windows-helper.js       # Starts, restarts & reports on background helpers (Windows & macOS)
 │   └── windows.js              # Windows PowerShell DDC/CI helper bridge
 ├── tests/                      # Automated unit & integration tests (node:test)
 └── vendor/

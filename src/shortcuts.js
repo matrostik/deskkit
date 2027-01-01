@@ -1,4 +1,5 @@
 'use strict';
+const { isDeepStrictEqual } = require('node:util');
 const { SHORTCUT_ACTIONS, acceleratorId, expandBindings, formatAccelerator } = require('./shortcut-bindings');
 
 // The other action already using the same keys, or undefined.
@@ -27,6 +28,8 @@ function createShortcuts({ registrar, isMac = process.platform === 'darwin', onP
   let enabled = false;
   let registered = [];
   let unavailable = [];
+  let active = null; // The bindings in use while enabled.
+  let reserved = []; // Accelerators of audio devices.
 
   const show = accelerator => formatAccelerator(accelerator, isMac);
   const idOf = accelerator => acceleratorId(accelerator, isMac);
@@ -56,8 +59,9 @@ function createShortcuts({ registrar, isMac = process.platform === 'darwin', onP
   function enable(bindings) {
     release();
     enabled = true;
+    active = bindings;
     const used = new Set();
-    for (const { action, feature, direction, accelerator, fine } of expandBindings(bindings, isMac)) {
+    for (const { action, feature, direction, accelerator, fine } of expandBindings(bindings, isMac, reserved)) {
       const id = idOf(accelerator);
       const outcome = used.has(id) ? 'duplicate' : tryRegister(accelerator, () => onPress({ feature, direction, fine }));
       used.add(id);
@@ -71,11 +75,19 @@ function createShortcuts({ registrar, isMac = process.platform === 'darwin', onP
     enabled = false;
   }
 
+  // Keep these accelerators free for audio devices, also from the automatic fine-step versions.
+  function setReserved(accelerators) {
+    if (isDeepStrictEqual(accelerators, reserved)) return;
+    reserved = [...accelerators];
+    if (enabled) enable(active);
+  }
+
   function findProblem(action, bindings) {
     const accelerator = bindings[action];
     const { label } = SHORTCUT_ACTIONS[action];
     if (!isValid(accelerator)) return `${label}: "${accelerator}" is not a valid shortcut.`;
     const other = findDuplicate(action, bindings, isMac);
+    if (reserved.some(taken => idOf(taken) === idOf(accelerator))) return `${label}: ${show(accelerator)} is already used for an audio device.`;
     return other ? `${label}: ${show(accelerator)} is already used for ${SHORTCUT_ACTIONS[other].label.toLowerCase()}.` : null;
   }
 
@@ -94,7 +106,7 @@ function createShortcuts({ registrar, isMac = process.platform === 'darwin', onP
     return `${SHORTCUT_ACTIONS[refused.action].label}: ${show(refused.accelerator)} is in use by another app or the system.`;
   }
 
-  return { enable, disable, replace, notice: () => formatUnavailable(unavailable, isMac) };
+  return { enable, disable, setReserved, replace, notice: () => formatUnavailable(unavailable, isMac) };
 }
 
 module.exports = { createShortcuts };

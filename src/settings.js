@@ -60,6 +60,12 @@ const STEP_KEYS = [
 ];
 const MIN_STEP = 1;
 const MAX_STEP = 100;
+
+// Names and shortcuts people gave to audio devices. `name` and `adapter` are what the system calls the device.
+const DEVICE_KINDS = Object.freeze(['output', 'microphone']);
+const MAX_DEVICES = 50;
+const MAX_DEVICE_LABEL = 24;
+const DEVICE_TEXT_LENGTHS = Object.freeze({ id: 300, name: 200, adapter: 200, label: MAX_DEVICE_LABEL, shortcut: 60 });
 const isValidStep = value => Number.isInteger(value) && value >= MIN_STEP && value <= MAX_STEP;
 
 // The first name that repeats an earlier one, or undefined.
@@ -92,6 +98,32 @@ function cloneShortcuts(source) {
     shortcuts[key] = typeof val === 'string' && val.trim() ? val.trim() : def;
   }
   return shortcuts;
+}
+
+function isValidDevice(device) {
+  if (!device || typeof device !== 'object' || !DEVICE_KINDS.includes(device.kind) || !device.id) return false;
+  return Object.entries(DEVICE_TEXT_LENGTHS).every(([key, maxLength]) => (
+    typeof device[key] === 'string' && device[key].length <= maxLength && !/[\x00-\x1f]/.test(device[key])
+  ));
+}
+
+const cloneDevice = ({ id, kind, name, adapter, label, shortcut }) => ({ id, kind, name, adapter, label: label.trim(), shortcut: shortcut.trim() });
+
+// Keeps the valid devices of a settings file, and the first of any that share an id.
+function cleanDevices(source) {
+  if (!Array.isArray(source)) return [];
+  const devices = new Map();
+  for (const device of source) {
+    if (devices.size >= MAX_DEVICES) break;
+    if (isValidDevice(device) && !devices.has(device.id)) devices.set(device.id, cloneDevice(device));
+  }
+  return [...devices.values()];
+}
+
+function validateDevices(value) {
+  if (!Array.isArray(value) || value.length > MAX_DEVICES) throw new TypeError('Invalid audio devices update');
+  if (!value.every(isValidDevice) || new Set(value.map(({ id }) => id)).size !== value.length) throw new TypeError('Invalid audio device');
+  return value.map(cloneDevice);
 }
 
 function validatePorts(value) {
@@ -184,7 +216,8 @@ function buildDefaults(profile) {
     contrastStep: 1,
     largeContrastStep: 10,
     ports: DEFAULT_PORTS,
-    shortcuts: DEFAULT_SHORTCUTS
+    shortcuts: DEFAULT_SHORTCUTS,
+    audioDevices: Object.freeze([])
   });
 }
 
@@ -247,7 +280,8 @@ function normalize(tables, raw) {
   const result = {
     ...tables.DEFAULTS,
     ports: clonePorts(source.ports),
-    shortcuts: cloneShortcuts(source.shortcuts)
+    shortcuts: cloneShortcuts(source.shortcuts),
+    audioDevices: cleanDevices(source.audioDevices)
   };
   for (const [key, allowed] of Object.entries(tables.CHOICES)) {
     if (allowed.includes(source[key])) result[key] = source[key];
@@ -282,6 +316,8 @@ function validatePatch(tables, patch) {
       clean.ports = validatePorts(value);
     } else if (key === 'shortcuts') {
       clean.shortcuts = validateShortcuts(value);
+    } else if (key === 'audioDevices') {
+      clean.audioDevices = validateDevices(value);
     } else {
       throw new TypeError(`Unknown setting: ${key}`);
     }
@@ -315,7 +351,8 @@ function createSettingsStore(tables, { file, fsImpl = fs } = {}) {
       ...current,
       ...Object.fromEntries(Object.keys(tables.LISTS).map(key => [key, [...current[key]]])),
       ports: clonePorts(current.ports),
-      shortcuts: cloneShortcuts(current.shortcuts)
+      shortcuts: cloneShortcuts(current.shortcuts),
+      audioDevices: current.audioDevices.map(cloneDevice)
     };
   }
 
@@ -349,6 +386,7 @@ module.exports = {
   createSettingsModel,
   DEFAULT_PORTS,
   DEFAULT_SHORTCUTS,
+  MAX_DEVICE_LABEL,
   THEMES,
   MAIN_TABS,
   WIN_KEY_LOCK_KEYS,
