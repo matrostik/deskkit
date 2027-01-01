@@ -2,7 +2,7 @@
 const { spawn, execFile } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
-const { powershellPath } = require('./powershell');
+const { spawnScript, readMessages, createRestarts } = require('./windows-helper');
 
 const MAC_VOLUME_SCRIPT = [
   'set s to get volume settings',
@@ -43,78 +43,102 @@ function readMacVolumeWithOsascript() {
   });
 }
 
+const WINDOWS_QUIT_TIMEOUT_MS = 500;
+
+// Runs one Windows listener process. `onEnd` gets the reason, once, if it stops by itself.
+// Neither callback is called after `quit()`.
+function runWindowsListener({ start, onReading, onEnd, logError, setTimer }) {
+  const child = start();
+  let active = true;
+  let connection = null; // The device DeskKit last heard about, as numbered by the script.
+
+  // A failed start can report both 'error' and 'close', so only the first one counts.
+  const end = reason => {
+    if (!active) return;
+    active = false;
+    onEnd(reason);
+  };
+  const send = line => {
+    if (child.stdin.writable) child.stdin.write(`${line}\n`);
+  };
+
+  readMessages(child.stdout, message => {
+    if (!active || typeof message.volume !== 'number') return;
+    if (message.type === 'init') connection = message.connection;
+    onReading(message.volume, Boolean(message.muted), message.type === 'init');
+  });
+  child.stderr.on('data', chunk => logError('Windows audio listener:', chunk.toString().trim()));
+  child.stdin.on('error', error => logError('Could not reach the Windows audio listener:', error.message));
+  child.on('error', error => end(error.message));
+  child.on('close', code => end(`exited with code ${code}`));
+
+  return {
+    // Names the device the change is meant for, so the script can ignore it if another one has been connected since.
+    change(command) {
+      if (connection !== null) send(`${command} ${connection}`);
+    },
+    quit() {
+      active = false;
+      send('QUIT');
+      setTimer(() => child.kill(), WINDOWS_QUIT_TIMEOUT_MS);
+    }
+  };
+}
+
+// Keeps the Windows listener script running. The script itself follows device changes.
+function createWindowsAudioSync({
+  onVolumeChange = () => {},
+  start = () => spawnScript('windows-audio-listener.ps1'),
+  logError = console.error,
+  setTimer = setTimeout,
+  clearTimer = clearTimeout,
+  now = Date.now
+}) {
+  const restarts = createRestarts({ setTimer, clearTimer, now });
+  let listener = null; // null while it is down, and after stop()
+
+  function failed(reason) {
+    listener = null;
+    logError('Windows audio listener stopped:', reason);
+    if (!restarts.schedule(launch)) logError('Windows audio listener keeps failing. Turn volume sync off and on to try again.');
+  }
+
+  function launch() {
+    restarts.started();
+    try {
+      listener = runWindowsListener({ start, onReading: onVolumeChange, onEnd: failed, logError, setTimer });
+    } catch (error) {
+      failed(error.message);
+    }
+  }
+
+  launch();
+
+  // Changes sent while no device is connected are dropped: the volumes are aligned again when one is.
+  return {
+    setOsVolume: volume => listener?.change(`SET ${Math.round(volume)}`),
+    setOsMute: muted => listener?.change(`MUTE ${Boolean(muted)}`),
+    stop() {
+      restarts.reset();
+      listener?.quit();
+      listener = null;
+    }
+  };
+}
+
 function createOsAudioSync(options = {}) {
   const {
     platform = process.platform,
     onVolumeChange, // (volume: number, muted: boolean, isInitial: boolean) => void
-    scriptPath = path.join(__dirname, '..', 'scripts', 'windows-audio-listener.ps1'),
     macIntervalMs = 800
   } = options;
 
   let stopped = false;
-  let processHandle = null;
   let macTimer = null;
   let lastMacVolume = null;
   let lastMacMuted = null;
 
-  if (platform === 'win32') {
-    const child = spawn(powershellPath(), [
-      '-NoProfile',
-      '-NonInteractive',
-      '-ExecutionPolicy',
-      'Bypass',
-      '-File',
-      scriptPath
-    ], { windowsHide: true });
-
-    processHandle = child;
-    let buffer = '';
-
-    child.stdout.on('data', chunk => {
-      buffer += chunk.toString();
-      const lines = buffer.split(/\r?\n/);
-      buffer = lines.pop(); // keep remainder
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed) continue;
-        try {
-          const parsed = JSON.parse(trimmed);
-          if (parsed && typeof parsed.volume === 'number') {
-            const isInitial = parsed.type === 'init';
-            if (onVolumeChange && !stopped) {
-              onVolumeChange(parsed.volume, !!parsed.muted, isInitial);
-            }
-          }
-        } catch {}
-      }
-    });
-
-    child.on('error', err => {
-      console.error('Windows audio listener error:', err.message);
-    });
-
-    return {
-      setOsVolume(val) {
-        if (!stopped && child.stdin && !child.stdin.destroyed) {
-          try { child.stdin.write(`SET ${Math.round(val)}\n`); } catch {}
-        }
-      },
-      setOsMute(muted) {
-        if (!stopped && child.stdin && !child.stdin.destroyed) {
-          try { child.stdin.write(`MUTE ${muted ? 'true' : 'false'}\n`); } catch {}
-        }
-      },
-      stop() {
-        stopped = true;
-        if (child.stdin && !child.stdin.destroyed) {
-          try { child.stdin.write('QUIT\n'); } catch {}
-        }
-        setTimeout(() => {
-          try { child.kill(); } catch {}
-        }, 500);
-      }
-    };
-  }
+  if (platform === 'win32') return createWindowsAudioSync(options);
 
   if (platform === 'darwin') {
     const {

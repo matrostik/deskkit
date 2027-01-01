@@ -10,7 +10,7 @@ const createLanes = () => Object.fromEntries(
 );
 
 function discardedError() {
-  const error = new Error('Cancelled because the display input or power state changed.');
+  const error = new Error('Cancelled because the display or sound output changed.');
   error.discarded = true;
   return error;
 }
@@ -21,7 +21,7 @@ function discardedError() {
  * Rules callers can rely on:
  * - Commands run one at a time. Per feature, the newest change wins and steps add up.
  * - Callers whose changes were merged share one promise, so a failure is one error object.
- * - Changes dropped by an input or power switch reject with `error.discarded === true`.
+ * - Changes dropped by an input or power switch, or by a new OS output device, reject with `error.discarded === true`.
  *
  * `backend(request)` resolves to { current, maximum, requested, muted? }; a missing `muted` means unknown.
  * `onChange(feature, result)` fires for confirmed changes the window did not ask for itself.
@@ -35,7 +35,7 @@ function createMonitorController({ backend, onChange = () => {}, logError = cons
   let osAudio = null;
   let osState = { volume: null, muted: null };
   let osAligned = false;
-  let aligningAudio = null; // The audio whose alignment is under way.
+  let alignment = null; // Identifies the alignment under way. A newer one replaces it.
   let muteChoices = 0; // Counts mutes chosen in the window, which win over older system mute changes.
   let osPending = null;
   let osTimer = null;
@@ -105,7 +105,7 @@ function createMonitorController({ backend, onChange = () => {}, logError = cons
         level = result.current;
         if (source !== 'window') onChange(feature, result);
       }
-      if (lane.dropped) throw discardedError();
+      if (lane.dropped || !result) throw discardedError(); // No result: dropped before anything was sent.
     } catch (error) {
       lane.pending = null;
       throw error;
@@ -178,33 +178,43 @@ function createMonitorController({ backend, onChange = () => {}, logError = cons
     const choices = muteChoices;
     if (known.volume !== volume || lanes.volume.running) await change('volume', { target: volume, source: 'os' });
     else if (known.muted === null) await send({ feature: 'volume', operation: 'read' });
-    const superseded = osState.muted !== muted || choices !== muteChoices;
+    // Not aligned: a new output device connected meanwhile, and its alignment decides about mute.
+    const superseded = !osAligned || osState.muted !== muted || choices !== muteChoices;
     if (!superseded && known.muted !== null && known.muted !== muted) await setMuted(muted, 'os');
+  }
+
+  function requireAlignment() {
+    clearOsChange();
+    // Also a change from the old device that waits behind a running command.
+    if (lanes.volume.pending?.source === 'os') lanes.volume.pending = null;
+    osState = { volume: null, muted: null };
+    osAligned = false;
+    alignment = null;
   }
 
   // Changes that arrive during an alignment only update osState, which it reads when the monitor answers.
   function startAlignment() {
-    if (aligningAudio === osAudio) return;
-    const audio = osAudio;
-    aligningAudio = audio;
-    alignWithOs(audio).catch(reportSyncError).finally(() => {
-      if (aligningAudio === audio) aligningAudio = null;
+    if (alignment) return;
+    const started = {};
+    alignment = started;
+    alignWithOs(() => alignment === started).catch(reportSyncError).finally(() => {
+      if (alignment === started) alignment = null;
     });
   }
 
   // Starting sync must never make anything louder: the lower volume wins, and both mute if either is muted.
-  async function alignWithOs(audio) {
+  async function alignWithOs(isCurrent) {
     const startedIn = epoch;
     const choices = muteChoices;
     const reading = await send({ feature: 'volume', operation: 'read' });
-    if (audio !== osAudio || startedIn !== epoch) return;
+    if (!isCurrent() || startedIn !== epoch) return;
     osAligned = true;
     const { volume, muted } = osState;
     // A change already under way will set the OS volume itself when it finishes.
     if (!lanes.volume.running) {
       const target = Math.min(volume, reading.current);
       if (reading.current !== target) await change('volume', { target, source: 'os' });
-      if (audio !== osAudio) return;
+      if (!isCurrent()) return;
       if (volume !== target && osState.volume === volume) echoVolume(target);
     }
     const superseded = osState.muted !== muted || choices !== muteChoices;
@@ -213,8 +223,11 @@ function createMonitorController({ backend, onChange = () => {}, logError = cons
     else await setMuted(true, 'os');
   }
 
-  function osVolumeChanged(volume, muted) {
+  // `isInitial` means the OS just connected to an output device, at the start or after a wake-up or device
+  // switch. Its volume is not a choice the user made now, so align with it instead of following it.
+  function osVolumeChanged(volume, muted, isInitial = false) {
     if (!osAudio) return;
+    if (isInitial) requireAlignment();
     // Our own echo coming back, or a repeated reading.
     if (osState.volume === volume && osState.muted === muted) return;
     osState = { volume, muted };
@@ -255,12 +268,12 @@ function createMonitorController({ backend, onChange = () => {}, logError = cons
     // Keep `audio` ({ setOsVolume, setOsMute }) and the monitor aligned; report OS changes to osVolumeChanged.
     attachOsAudio(audio) {
       osAudio = audio;
-      osState = { volume: null, muted: null };
-      osAligned = false;
+      requireAlignment();
     },
     osVolumeChanged,
     detachOsAudio() {
       clearOsChange();
+      alignment = null;
       osAudio = null;
     }
   };

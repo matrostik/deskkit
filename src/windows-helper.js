@@ -212,4 +212,4 @@ function createWindowsHelper({
   return { supported, apply, status, stop };
 }
 
-module.exports = { createWindowsHelper };
+module.exports = { createWindowsHelper, createRestarts, readMessages, spawnScript };

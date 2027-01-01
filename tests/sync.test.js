@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { EventEmitter } = require('node:events');
 const { createOsAudioSync, parseMacVolumeReading, MAC_INPUT_MONITORING_MESSAGE, MAC_KEY_LISTENER_FAILED_MESSAGE } = require('../src/sync');
 
 const NO_SYSTEM_VOLUME = { volume: null, muted: false };
@@ -119,4 +120,105 @@ test('macOS: reports a helper that has not been built', async () => {
   } finally {
     sync.stop();
   }
+});
+
+// Windows sync with fake listener processes and timers that only run when called.
+function startWindowsSync(options = {}) {
+  const listeners = [];
+  const readings = [];
+  const logged = [];
+  const timers = [];
+  const sync = createOsAudioSync({
+    platform: 'win32',
+    start() {
+      const listener = Object.assign(new EventEmitter(), {
+        stdout: new EventEmitter(),
+        stderr: new EventEmitter(),
+        stdin: Object.assign(new EventEmitter(), { writable: true, lines: [], write(line) { this.lines.push(line); } }),
+        killed: false,
+        kill() { this.killed = true; }
+      });
+      listeners.push(listener);
+      return listener;
+    },
+    onVolumeChange: (...reading) => readings.push(reading),
+    logError: (...parts) => logged.push(parts.join(' ')),
+    setTimer: callback => timers.push(callback) - 1,
+    clearTimer: id => { timers[id] = () => {}; },
+    now: () => 0,
+    ...options
+  });
+  return { sync, listeners, readings, logged, timers };
+}
+
+test('Windows: reports volumes, marking each newly connected device', () => {
+  const { listeners, readings } = startWindowsSync();
+  listeners[0].stdout.emit('data', '{"type":"init","volume":34,"muted":false}\r\nnoise\r\n{"type":"change","vol');
+  listeners[0].stdout.emit('data', 'ume":25,"muted":true}\r\n{"type":"init","volume":80,"muted":false}\r\n');
+  assert.deepEqual(readings, [[34, false, true], [25, true, false], [80, false, true]]);
+});
+
+test('Windows: a listener that stops is started again and gets later changes', () => {
+  const { sync, listeners, readings, timers } = startWindowsSync();
+  listeners[0].emit('error', new Error('lost'));
+  listeners[0].emit('close', 1);
+  assert.equal(timers.length, 1);
+  sync.setOsVolume(10); // Nothing is running: must not throw.
+  timers[0]();
+  assert.equal(listeners.length, 2);
+  listeners[1].stdout.emit('data', '{"type":"init","volume":5,"muted":false,"connection":1}\n');
+  assert.deepEqual(readings, [[5, false, true]]);
+  sync.setOsVolume(40.4);
+  sync.setOsMute(true);
+  assert.deepEqual(listeners[1].stdin.lines, ['SET 40 1\n', 'MUTE true 1\n']);
+});
+
+test('Windows: each change names the device DeskKit last heard about', () => {
+  const { sync, listeners, timers } = startWindowsSync({
+    onVolumeChange: (volume, muted, isInitial) => { if (isInitial) sync.setOsVolume(volume - 1); }
+  });
+  const init = connection => `{"type":"init","volume":50,"muted":false,"connection":${connection}}\n`;
+  sync.setOsVolume(10); // No device yet.
+  listeners[0].stdout.emit('data', init(1));
+  listeners[0].stdout.emit('data', init(2));
+  assert.deepEqual(listeners[0].stdin.lines, ['SET 49 1\n', 'SET 49 2\n']);
+
+  // A restarted script counts from the start, so the old number must not be used with it.
+  listeners[0].emit('close', 1);
+  timers[0]();
+  sync.setOsMute(true);
+  assert.deepEqual(listeners[1].stdin.lines, []);
+});
+
+test('Windows: gives up after repeated failures and says so in the log', () => {
+  const { logged, timers } = startWindowsSync({ start: () => { throw new Error('cannot start'); } });
+  for (let i = 0; i < timers.length; i++) timers[i]();
+  assert.equal(timers.length, 3);
+  assert.match(logged.at(-1), /keeps failing/);
+});
+
+test('Windows: a broken pipe is logged instead of crashing the app', () => {
+  const { listeners, logged } = startWindowsSync();
+  listeners[0].stdin.emit('error', new Error('EPIPE'));
+  assert.match(logged[0], /EPIPE/);
+});
+
+test('Windows: stopping quits the listener and cancels a waiting restart', () => {
+  const running = startWindowsSync();
+  running.sync.stop();
+  running.sync.stop();
+  running.sync.setOsVolume(10);
+  assert.deepEqual(running.listeners[0].stdin.lines, ['QUIT\n']);
+  running.listeners[0].stdout.emit('data', '{"type":"change","volume":5,"muted":false}\n');
+  assert.deepEqual(running.readings, []);
+  running.listeners[0].emit('close', 0);
+  running.timers.forEach(callback => callback());
+  assert.equal(running.listeners[0].killed, true);
+  assert.equal(running.listeners.length, 1);
+
+  const waiting = startWindowsSync();
+  waiting.listeners[0].emit('close', 1);
+  waiting.sync.stop();
+  waiting.timers.forEach(callback => callback());
+  assert.equal(waiting.listeners.length, 1);
 });
