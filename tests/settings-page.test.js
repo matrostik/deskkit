@@ -57,5 +57,5 @@ test('every settings tab has a pane, and every section has a rail button', () =>
   const panes = [...page.matchAll(/class="settings-pane[^"]*" id="pane-([\w-]+)"/g)].map(([, name]) => name);
   assert.deepEqual(withAttribute('data-tab').map(tag => tag['data-tab']), panes);
   for (const tag of withAttribute('data-tab')) assert.equal(tag['aria-controls'], `pane-${tag['data-tab']}`);
-  assert.deepEqual(withAttribute('data-section').map(tag => tag['data-section']), ['monitor', 'gaming', 'keyboard', 'settings']);
+  assert.deepEqual(withAttribute('data-section').map(tag => tag['data-section']), ['monitor', 'sound', 'gaming', 'keyboard', 'settings']);
 });

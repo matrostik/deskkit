@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('monitor', {
   set: value => ipcRenderer.invoke('volume', { operation: 'set', value }),
   mute: muted => ipcRenderer.invoke('volume', { operation: muted ? 'mute' : 'unmute' }),
   onChanged: callback => ipcRenderer.on('volume-changed', (_event, value) => callback(value)),
+  onTargetChanged: callback => ipcRenderer.on('volume-target-changed', () => callback()),
   brightness: {
     read: () => ipcRenderer.invoke('brightness', { operation: 'read' }),
     set: value => ipcRenderer.invoke('brightness', { operation: 'set', value }),
@@ -23,6 +24,13 @@ contextBridge.exposeInMainWorld('monitor', {
   },
   power: {
     standby: () => ipcRenderer.invoke('power', { operation: 'set', value: 4 })
+  },
+  audioDevices: {
+    switchTo: id => ipcRenderer.invoke('audio-device-switch', id),
+    customize: change => ipcRenderer.invoke('audio-device-customize', change),
+    setRecording: isRecording => ipcRenderer.invoke('shortcut-recording', isRecording),
+    openSystemSettings: () => ipcRenderer.invoke('open-sound-settings'),
+    onChanged: callback => ipcRenderer.on('audio-devices-changed', (_event, value) => callback(value))
   },
   minimize: () => ipcRenderer.invoke('window-minimize'),
   close: () => ipcRenderer.invoke('window-close'),

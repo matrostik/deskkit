@@ -6,15 +6,20 @@ const { isDeepStrictEqual } = require('node:util');
 const { FEATURES } = require('./operations');
 const { createMonitorBackend } = require('./backend');
 const { createMonitorController } = require('./monitor-controller');
+const { createVolumeRouter } = require('./volume-router');
 const { createOsAudioSync } = require('./sync');
 const { createShortcuts } = require('./shortcuts');
+const { acceleratorId } = require('./shortcut-bindings');
 const { createWinKeyLock } = require('./win-key-lock');
 const { createLayoutFix } = require('./layout-fix');
-const { createSettingsStore, migrateLegacySettings, validatePatch } = require('./settings');
+const { createDeviceShortcuts } = require('./device-shortcuts');
+const { KIND_LABELS, createAudioDevices, listDevices, customizeDevice } = require('./audio-devices');
+const { MAX_DEVICE_LABEL, createSettingsStore, migrateLegacySettings, validatePatch } = require('./settings');
 
 const APP_NAME = 'DeskKit';
 const APP_ID = 'local.deskkit.app';
 const APP_REPOSITORY = 'https://github.com/matrostik/deskkit';
+const IS_MAC = process.platform === 'darwin';
 const LEGACY_APP_NAMES = ['Monitron', 'monitron'];
 if (process.platform === 'win32') {
   app.setAppUserModelId(APP_ID);
@@ -32,8 +37,17 @@ let settingsStore;
 const backend = createMonitorBackend();
 const monitor = createMonitorController({
   backend: backend.execute,
-  onChange: (feature, result) => sendToWindow(`${feature}-changed`, result)
+  onChange: (feature, result) => volumeRouter.monitorChanged(feature, result)
 });
+const volumeRouter = createVolumeRouter({
+  monitor,
+  onChange: reportLevel,
+  onTargetChange: () => sendToWindow('volume-target-changed')
+});
+
+function reportLevel(feature, result) {
+  sendToWindow(`${feature}-changed`, result);
+}
 
 function sendToWindow(channel, payload) {
   if (window && !window.isDestroyed()) window.webContents.send(channel, payload);
@@ -106,7 +120,7 @@ const shortcuts = createShortcuts({
       ? (fine ? settings.brightnessStep : settings.shortcutBrightnessStep)
       : (fine ? settings.volumeStep : settings.shortcutVolumeStep);
     try {
-      await monitor.step(feature, direction * size);
+      await volumeRouter.step(feature, direction * size);
     } catch (error) {
       reportShortcutError(error);
     }
@@ -114,7 +128,90 @@ const shortcuts = createShortcuts({
 });
 
 // ---------------------------------------------------------------------------
-// OS audio sync: keeps the monitor volume aligned with the OS volume
+// Audio devices
+// ---------------------------------------------------------------------------
+
+const SOUND_SETTINGS_URL = 'ms-settings:sound';
+
+const audioDevices = createAudioDevices({ onChange: showAudioDevices });
+const deviceShortcuts = createDeviceShortcuts({
+  registrar: globalShortcut,
+  levelShortcuts: shortcuts,
+  onPress: ids => switchFromShortcut(ids).catch(error => console.error('Audio device shortcut failed:', error.message))
+});
+
+// The devices as the window and tray show them.
+function audioDeviceState() {
+  const { state, error, devices } = audioDevices.status();
+  const shown = listDevices(settingsStore.get().audioDevices, devices);
+  return { state, error, maxNameLength: MAX_DEVICE_LABEL, devices: shown.map(device => ({ ...device, shortcutFailed: deviceShortcuts.isUnavailable(device.savedId) })) };
+}
+
+function showAudioDevices() {
+  buildTrayMenu();
+  sendToWindow('audio-devices-changed', audioDeviceState());
+}
+
+async function switchAndDescribe({ id, kind, name, connected }) {
+  if (!connected) return { ok: false, text: `${name} is not connected` };
+  try {
+    await audioDevices.switchTo(id);
+    return { ok: true, text: `${KIND_LABELS[kind]}: ${name}` };
+  } catch (error) {
+    return { ok: false, text: `${name}: ${error.message}` };
+  }
+}
+
+// A balloon rather than an Electron notification, which needs a Start menu shortcut that the portable app lacks.
+function notifyFromTray(lines, isProblem) {
+  if (!tray) return;
+  const [title, ...rest] = lines;
+  tray.removeBalloon();
+  tray.displayBalloon({ title, content: rest.join('\n') || APP_NAME, iconType: isProblem ? 'warning' : 'info', noSound: true });
+}
+
+async function switchFromShortcut(ids) {
+  const { state, error, devices } = audioDeviceState();
+  if (state !== 'ready') {
+    notifyFromTray([error || 'Audio devices are still loading'], true);
+    return;
+  }
+  const results = await Promise.all(devices.filter(({ savedId }) => ids.includes(savedId)).map(switchAndDescribe));
+  if (results.length) notifyFromTray(results.map(({ text }) => text), results.some(({ ok }) => !ok));
+}
+
+async function switchFromTray(device) {
+  const { ok, text } = await switchAndDescribe(device);
+  buildTrayMenu(); // A failed switch leaves the clicked device marked.
+  if (ok) return;
+  const { response } = await dialog.showMessageBox({
+    type: 'warning', message: 'Could not switch the audio device', detail: text, buttons: ['Open sound settings', 'Close'], cancelId: 1
+  });
+  if (response === 0) await shell.openExternal(SOUND_SETTINGS_URL);
+}
+
+function customizeAudioDevice({ id, label, shortcut } = {}) {
+  const change = Object.fromEntries(Object.entries({ label, shortcut }).filter(([, value]) => typeof value === 'string'));
+  return updateSettings({ audioDevices: customizeDevice(settingsStore.get().audioDevices, audioDevices.status().devices, id, change) });
+}
+
+// While a shortcut is being recorded, DeskKit's own must not react to the keys or keep them from the window.
+let isRecordingShortcut = false;
+function setShortcutRecording(isRecording) {
+  if (isRecording === isRecordingShortcut) return;
+  isRecordingShortcut = isRecording;
+  if (isRecording) {
+    shortcuts.disable();
+    deviceShortcuts.release();
+    return;
+  }
+  const settings = settingsStore.get();
+  deviceShortcuts.enable(settings.audioDevices);
+  if (settings.shortcutsEnabled) shortcuts.enable(settings.shortcuts);
+}
+
+// ---------------------------------------------------------------------------
+// OS audio sync: keeps the monitor volume aligned with the OS volume, and the volume control on the output in use
 // ---------------------------------------------------------------------------
 
 function applyMediaKey(direction) {
@@ -142,13 +239,16 @@ function startOsSync() {
         if (response === 0) return shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent');
       }).catch(err => console.error('Could not open Input Monitoring settings:', err.message));
     },
-    onVolumeChange: monitor.osVolumeChanged
+    onVolumeChange: volumeRouter.monitorVolumeChanged,
+    onOutputVolumeChange: volumeRouter.outputVolumeChanged,
+    onUnavailable: volumeRouter.useMonitor,
+    hasMonitor: () => monitor.request({ feature: 'volume', operation: 'read' }).then(() => true, () => false)
   });
-  monitor.attachOsAudio(osSync);
+  volumeRouter.attach(osSync);
 }
 
 function stopOsSync() {
-  monitor.detachOsAudio();
+  volumeRouter.detach();
   if (osSync) osSync.stop();
   osSync = null;
 }
@@ -228,21 +328,44 @@ function applySettings(previous, next) {
   return { settings, error: errors.join(' ') || null };
 }
 
+// "ctrl-alt-space" as an accelerator.
+const layoutFixAccelerator = hotkey => hotkey.split('-').join('+');
+
+// Bind the new shortcuts in `accepted`, and remove those that cannot work. Returns why they were refused.
+function refuseShortcuts(previous, accepted) {
+  const refusals = [];
+  const refuse = (key, reason) => {
+    if (!reason) return;
+    delete accepted[key];
+    refusals.push(reason);
+  };
+  if (accepted.shortcuts) {
+    refuse('shortcuts', shortcuts.replace(previous.shortcuts, { ...previous.shortcuts, ...accepted.shortcuts }));
+  }
+  if (accepted.layoutFixHotkey) {
+    const id = acceleratorId(layoutFixAccelerator(accepted.layoutFixHotkey), IS_MAC);
+    const isTaken = previous.audioDevices.some(({ shortcut }) => shortcut && acceleratorId(shortcut, IS_MAC) === id);
+    refuse('layoutFixHotkey', isTaken && 'That hotkey is already used for an audio device.');
+  }
+  if (accepted.audioDevices) {
+    const levelBindings = { ...previous.shortcuts, ...accepted.shortcuts };
+    const layoutFixHotkey = { accelerator: layoutFixAccelerator(accepted.layoutFixHotkey || previous.layoutFixHotkey), label: 'the layout fix' };
+    refuse('audioDevices', deviceShortcuts.replace(previous.audioDevices, accepted.audioDevices, levelBindings, [layoutFixHotkey]));
+  }
+  return refusals;
+}
+
 // Check and bind new shortcuts before saving, so a shortcut that cannot work is never stored.
 function updateSettings(patch) {
   const previous = settingsStore.get();
   const accepted = validatePatch(patch);
-  let refusal = null;
-  if (accepted.shortcuts) {
-    const wanted = { ...previous.shortcuts, ...accepted.shortcuts };
-    refusal = shortcuts.replace(previous.shortcuts, wanted);
-    if (refusal) delete accepted.shortcuts;
-  }
+  const refusals = refuseShortcuts(previous, accepted);
 
   let next = previous;
   try {
     if (Object.keys(accepted).length) next = settingsStore.update(accepted);
   } catch (error) {
+    if (accepted.audioDevices) deviceShortcuts.enable(previous.audioDevices);
     if (accepted.shortcuts && previous.shortcutsEnabled) shortcuts.enable(previous.shortcuts);
     throw error;
   }
@@ -251,7 +374,8 @@ function updateSettings(patch) {
   const state = { settings, shortcutNotice: shortcuts.notice() };
   buildTrayMenu();
   sendToWindow('settings-changed', state);
-  return { ...state, error: [refusal, error].filter(Boolean).join(' ') || null };
+  if (accepted.audioDevices) sendToWindow('audio-devices-changed', audioDeviceState());
+  return { ...state, error: [...refusals, error].filter(Boolean).join(' ') || null };
 }
 
 // Load persisted settings and apply them before the window is shown.
@@ -275,6 +399,10 @@ function initSettings() {
   applyTheme(settings.theme);
 
   if (!SMOKE_TEST) {
+    if (audioDevices.supported) {
+      deviceShortcuts.enable(settings.audioDevices);
+      audioDevices.start();
+    }
     if (settings.shortcutsEnabled) shortcuts.enable(settings.shortcuts);
     if (shortcuts.notice()) console.error(shortcuts.notice());
     if (settings.syncOsVolume) startOsSync();
@@ -318,6 +446,28 @@ function radioSubmenu(setting, options, current) {
     checked: current === value,
     click: () => changeSettingFromTray({ [setting]: value })
   }));
+}
+
+// Only connected devices: the others cannot be chosen.
+function deviceSubmenu(devices, kind) {
+  const items = devices.filter(device => device.kind === kind && device.connected).map(device => ({
+    label: device.name.replaceAll('&', '&&'), // A single & would underline the next letter.
+    type: 'radio',
+    checked: device.isDefault,
+    click: () => switchFromTray(device).catch(error => console.error('Could not switch from the tray:', error.message))
+  }));
+  return items.length ? items : [{ label: 'None connected', enabled: false }];
+}
+
+function soundTrayItems() {
+  if (!audioDevices.supported) return [];
+  const { devices } = audioDeviceState();
+  return [
+    { type: 'separator' },
+    { label: 'Sound', enabled: false },
+    ...Object.entries(KIND_LABELS).map(([kind, label]) => ({ label, submenu: deviceSubmenu(devices, kind) })),
+    { label: 'Open Sound', click: () => openSectionFromTray('sound') }
+  ];
 }
 
 function gamingTrayItems(settings) {
@@ -372,6 +522,7 @@ function buildTrayMenu() {
       click: item => changeSettingFromTray({ syncOsVolume: item.checked })
     },
     { label: 'Monitor settings…', click: () => openSectionFromTray('monitorSettings') },
+    ...soundTrayItems(),
     ...gamingTrayItems(settings),
     ...keyboardTrayItems(settings),
     { type: 'separator' },
@@ -427,7 +578,7 @@ if (!SMOKE_TEST && !app.requestSingleInstanceLock()) {
 function registerMonitorHandlers() {
   // Each channel pins its feature so the renderer cannot address the other one by mistake.
   for (const feature of FEATURES) {
-    ipcMain.handle(feature, (_event, operation) => monitor.request({ ...operation, feature }));
+    ipcMain.handle(feature, (_event, operation) => volumeRouter.request({ ...operation, feature }));
   }
 }
 
@@ -437,9 +588,15 @@ function registerAppHandlers() {
     shortcutNotice: shortcuts.notice(),
     winKeyLock: winKeyLock.status(),
     layoutFix: layoutFix.status(),
-    capabilities: { launchAtLogin: loginItemSupported(), winKeyLock: winKeyLock.supported, layoutFix: layoutFix.supported, ...backend.capabilities }
+    audioDevices: audioDeviceState(),
+    capabilities: { launchAtLogin: loginItemSupported(), audioDevices: audioDevices.supported, winKeyLock: winKeyLock.supported, layoutFix: layoutFix.supported, ...backend.capabilities }
   }));
   ipcMain.handle('settings-set', (_event, patch) => updateSettings(patch));
+
+  ipcMain.handle('audio-device-switch', (_event, id) => audioDevices.switchTo(id));
+  ipcMain.handle('audio-device-customize', (_event, change) => customizeAudioDevice(change));
+  ipcMain.handle('shortcut-recording', (_event, isRecording) => setShortcutRecording(isRecording === true));
+  ipcMain.handle('open-sound-settings', () => shell.openExternal(SOUND_SETTINGS_URL));
 
   ipcMain.handle('app-info', () => ({
     name: APP_NAME,
@@ -450,7 +607,7 @@ function registerAppHandlers() {
     platform: process.platform,
     arch: process.arch,
     backend: backend.name,
-    capabilities: { winKeyLock: winKeyLock.supported, layoutFix: layoutFix.supported, ...backend.capabilities },
+    capabilities: { audioDevices: audioDevices.supported, winKeyLock: winKeyLock.supported, layoutFix: layoutFix.supported, ...backend.capabilities },
     targetDisplay: 'LG UltraWide 49WQ95C',
     repository: APP_REPOSITORY,
     userDataPath: app.getPath('userData')
@@ -534,6 +691,7 @@ function start() {
   } else {
     createTray();
     window.on('close', event => { if (!quitting) { event.preventDefault(); window.hide(); } });
+    window.on('hide', () => setShortcutRecording(false));
     window.once('ready-to-show', () => { if (!settings.startHidden) showWindow(); });
   }
 
@@ -546,5 +704,6 @@ app.on('will-quit', () => {
   stopOsSync();
   winKeyLock.stop();
   layoutFix.stop();
+  audioDevices.stop();
   globalShortcut.unregisterAll();
 });

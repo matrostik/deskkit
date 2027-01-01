@@ -222,3 +222,117 @@ test('Windows: stopping quits the listener and cancels a waiting restart', () =>
   waiting.timers.forEach(callback => callback());
   assert.equal(waiting.listeners.length, 1);
 });
+
+const LG = { isDisplay: true, manufacturer: 0x6d1e };
+const HEADSET = { isDisplay: false, manufacturer: null };
+const UNNAMED_DISPLAY = { isDisplay: true, manufacturer: null }; // Its driver does not tell who made it.
+const initOf = (connection, details, volume = 20) => `${JSON.stringify({ type: 'init', volume, muted: false, connection, ...details })}\n`;
+
+test('Windows: another output has its own volume, and the monitor is aligned again after it', () => {
+  const outputs = [];
+  const { sync, listeners, readings } = startWindowsSync({ onOutputVolumeChange: (...reading) => outputs.push(reading) });
+  const { stdout, stdin } = listeners[0];
+  stdout.emit('data', initOf(1, LG));
+  sync.setOutputVolume(70); // Meant for an output that is no longer in use.
+  stdout.emit('data', initOf(2, HEADSET, 24));
+  stdout.emit('data', '{"type":"change","volume":90,"muted":true,"connection":2}\n');
+  sync.setOsVolume(50);
+  sync.setOsMute(true);
+  sync.setOutputVolume(33.3);
+  sync.setOutputMute(false);
+  assert.deepEqual(readings, [[20, false, true]]);
+  assert.deepEqual(outputs, [[24, false], [90, true]]);
+  assert.deepEqual(stdin.lines, ['SET 33 2\n', 'MUTE false 2\n']);
+  stdout.emit('data', initOf(3, LG));
+  sync.setOsVolume(15);
+  assert.deepEqual(readings.at(-1), [20, false, true]);
+  assert.equal(stdin.lines.at(-1), 'SET 15 3\n');
+});
+
+test('Windows: the display itself tells whether it is an LG', () => {
+  const isMonitor = (isDisplay, manufacturer) => {
+    const { listeners, readings } = startWindowsSync({ hasMonitor: async () => assert.fail('No need to ask') });
+    listeners[0].stdout.emit('data', initOf(1, { isDisplay, manufacturer }));
+    return readings.length === 1;
+  };
+  assert.equal(isMonitor(true, 0x6d1e), true);
+  assert.equal(isMonitor(true, 0x1e6d), true);
+  assert.equal(isMonitor(true, 0xac10), false); // Another maker, even while the LG answers.
+  assert.equal(isMonitor(false, null), false);
+  assert.equal(isMonitor(null, null), true); // Unknown: keep syncing.
+});
+
+const nextTurn = () => new Promise(resolve => setImmediate(resolve));
+
+test('Windows: a display of an unknown maker is the monitor if the monitor answers', async () => {
+  const outputs = [];
+  const { listeners, readings } = startWindowsSync({ onOutputVolumeChange: (...reading) => outputs.push(reading) });
+  listeners[0].stdout.emit('data', initOf(1, UNNAMED_DISPLAY));
+  listeners[0].stdout.emit('data', '{"type":"change","volume":30,"muted":false,"connection":1}\n'); // While it is asked.
+  await nextTurn();
+  assert.deepEqual([readings, outputs], [[[30, false, true]], []]);
+});
+
+test('Windows: a failed check is logged and counts as no monitor', async () => {
+  const outputs = [];
+  const { listeners, logged } = startWindowsSync({
+    hasMonitor: async () => { throw new Error('boom'); }, onOutputVolumeChange: (...reading) => outputs.push(reading)
+  });
+  listeners[0].stdout.emit('data', initOf(1, UNNAMED_DISPLAY));
+  await nextTurn();
+  assert.deepEqual(outputs, [[20, false]]);
+  assert.match(logged[0], /boom/);
+});
+
+test('Windows: a refused change shows the volume another output kept, and never moves the monitor', () => {
+  const outputs = [];
+  const { sync, listeners, readings, timers } = startWindowsSync({ onOutputVolumeChange: (...reading) => outputs.push(reading) });
+  const refused = '{"type":"refused","volume":20,"muted":false,"connection":1}\n';
+  listeners[0].stdout.emit('data', initOf(1, LG) + refused);
+  assert.equal(readings.length, 1);
+  listeners[0].stdout.emit('data', initOf(2, HEADSET, 24));
+  assert.equal(sync.setOutputVolume(50), true);
+  listeners[0].stdout.emit('data', refused);
+  assert.deepEqual(outputs, [[24, false], [20, false]]);
+  // Nothing can be sent while the listener restarts.
+  listeners[0].emit('close', 1);
+  assert.equal(sync.setOutputVolume(50), false);
+  assert.equal(sync.setOutputMute(true), false);
+  timers[0]();
+  assert.equal(sync.setOutputVolume(50), false);
+});
+
+test('Windows: a monitor that answers late is recognized, and a projector never is', async () => {
+  let answers = false;
+  const outputs = [];
+  const { listeners, readings, timers } = startWindowsSync({ hasMonitor: async () => answers, onOutputVolumeChange: (...reading) => outputs.push(reading) });
+  listeners[0].stdout.emit('data', initOf(1, UNNAMED_DISPLAY));
+  await nextTurn();
+  assert.deepEqual([readings, outputs], [[], [[20, false]]]);
+  answers = true;
+  timers[0]();
+  await nextTurn();
+  assert.deepEqual(readings, [[20, false, true]]);
+
+  answers = false;
+  listeners[0].stdout.emit('data', initOf(2, UNNAMED_DISPLAY));
+  for (let i = 1; i < 10; i++) { await nextTurn(); timers[i]?.(); }
+  assert.equal(timers.length, 3); // It stops asking.
+  assert.equal(readings.length, 1);
+});
+
+test('Windows: an answer about an output that is no longer in use is ignored', async () => {
+  const outputs = [];
+  const { listeners, readings } = startWindowsSync({ onOutputVolumeChange: (...reading) => outputs.push(reading) });
+  listeners[0].stdout.emit('data', initOf(1, UNNAMED_DISPLAY));
+  listeners[0].stdout.emit('data', initOf(2, HEADSET));
+  await nextTurn();
+  assert.deepEqual([readings, outputs], [[], [[20, false]]]);
+});
+
+test('Windows: says so when the volume can no longer be followed', () => {
+  let count = 0;
+  const { timers } = startWindowsSync({ start: () => { throw new Error('no'); }, onUnavailable: () => { count += 1; } });
+  for (let i = 0; i < timers.length; i++) timers[i]();
+  assert.equal(count, 1);
+});

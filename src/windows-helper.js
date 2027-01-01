@@ -44,9 +44,9 @@ function readMessages(stream, onMessage) {
 
 /**
  * Run one helper process. `onState` gets each state message. `onEnd` gets the reason, once, if it fails
- * or does not report a state in time. Neither is called after `kill()`.
+ * or does not report a state in time. `onMessage` gets messages of any other type. None is called after `kill()`.
  */
-function runHelper({ name, states, start, onState, onEnd, logError, setTimer, clearTimer }) {
+function runHelper({ name, states, start, onState, onMessage, onEnd, logError, setTimer, clearTimer }) {
   const helper = start();
   let active = true;
   let reportedError = null;
@@ -72,6 +72,8 @@ function runHelper({ name, states, start, onState, onEnd, logError, setTimer, cl
     } else if (message.type === 'state' && states.includes(message.state)) {
       clearTimer(deadline);
       onState(message);
+    } else if (message.type !== 'state') {
+      onMessage(message);
     }
   });
   helper.stderr.on('data', chunk => logError(`${name} helper:`, chunk.toString().trim()));
@@ -124,7 +126,8 @@ function createRestarts({ setTimer, clearTimer, now }) {
  * `name` is the feature's name as people see it. `states` are the states the script may report.
  * `apply(enabled, line)` starts, reconfigures or stops it; `line` is its CONFIG input line.
  * `status()` is { state, error }, where state is off, starting, error, or one of `states`.
- * `error` is safe to show. While the script reports a state, `readDetails(message)` may add more to the status.
+ * `error` is safe to show and ends with `retryHint`. `send(line)` writes one more line to a running helper, whose
+ * answers other than states go to `onMessage`. While the script reports a state, `readDetails(message)` may add more to the status.
  */
 function createWindowsHelper({
   name,
@@ -132,6 +135,8 @@ function createWindowsHelper({
   macProgram = null,
   states,
   readDetails = () => ({}),
+  onMessage = () => {},
+  retryHint = 'Turn it off and on to try again.',
   platform = process.platform,
   start = () => (platform === 'darwin' ? spawnProgram(macProgram) : spawnScript(script)),
   onChange = () => {},
@@ -169,6 +174,7 @@ function createWindowsHelper({
         setTimer,
         clearTimer,
         onState: message => setStatus(message.state, null, readDetails(message)),
+        onMessage,
         onEnd: reason => {
           helper = null;
           helperFailed(reason);
@@ -184,7 +190,7 @@ function createWindowsHelper({
   function helperFailed(reason) {
     logError(`${name} helper failed:`, reason);
     if (restarts.schedule(launch)) setStatus('starting');
-    else setStatus('error', `${name} stopped working. Turn it off and on to try again.`);
+    else setStatus('error', `${name} stopped working. ${retryHint}`);
   }
 
   function stop() {
@@ -209,7 +215,7 @@ function createWindowsHelper({
     }
   }
 
-  return { supported, apply, status, stop };
+  return { supported, apply, status, stop, send: line => helper?.send(line) };
 }
 
 module.exports = { createWindowsHelper, createRestarts, readMessages, spawnScript };

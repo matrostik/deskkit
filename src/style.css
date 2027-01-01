@@ -1219,6 +1219,72 @@ kbd {
   font-size: var(--text-body);
 }
 
+#volume-label {
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Sound section */
+
+.device-row {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.device-select {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.device-select:hover:not(:disabled) { background: var(--surface-hover); }
+.device-select:disabled { opacity: 0.5; cursor: default; }
+
+.device-dot {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--text-muted);
+  border-radius: 50%;
+}
+
+.device-select[aria-pressed="true"] .device-dot {
+  border-color: var(--accent);
+  background: radial-gradient(var(--accent) 45%, transparent 50%);
+}
+
+.device-problem { color: var(--status-err); }
+
+.device-actions {
+  display: flex;
+  gap: 6px;
+  margin: 4px 0 0 28px;
+}
+
+.device-action {
+  padding: 2px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.device-action:hover { color: var(--text-primary); }
+.device-action.recording { border-color: var(--accent); color: var(--text-primary); }
+.device-system-settings { align-self: flex-start; }
+
 .app-add {
   display: flex;
   justify-content: space-between;

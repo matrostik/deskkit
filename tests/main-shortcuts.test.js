@@ -25,7 +25,7 @@ function createFakeStore(initial) {
   };
 }
 
-function loadShortcuts({ platform = 'win32', winKeyLockSupported = true, layoutFixSupported = true } = {}) {
+function loadShortcuts({ platform = 'win32', winKeyLockSupported = true, layoutFixSupported = true, devices = [], switchDevice = async () => {} } = {}) {
   const callbacks = new Map();
   const writes = [];
   const features = [];
@@ -33,6 +33,8 @@ function loadShortcuts({ platform = 'win32', winKeyLockSupported = true, layoutF
   const lockConfigs = [];
   const layoutConfigs = [];
   const sentMessages = [];
+  const balloons = [];
+  const audioStatus = { state: 'ready', error: null, devices };
   let shownCount = 0;
   const store = createFakeStore({ ...DEFAULTS, shortcutVolumeStep: 7, volumeStep: 3, shortcutBrightnessStep: 10, brightnessStep: 4 });
   let failRead = false;
@@ -50,7 +52,10 @@ function loadShortcuts({ platform = 'win32', winKeyLockSupported = true, layoutF
     Menu: { buildFromTemplate: template => template },
     nativeImage: { createFromPath: file => ({ resize: size => ({ file, size }) }) },
     nativeTheme: { themeSource: 'system', shouldUseDarkColors: false },
-    dialog: { showErrorBox: (_title, message) => errors.push(message) }
+    dialog: {
+      showErrorBox: (_title, message) => errors.push(message),
+      showMessageBox: async ({ detail }) => { errors.push(detail); return { response: 1 }; }
+    }
   };
   const fakeWindow = {
     isDestroyed: () => false,
@@ -69,6 +74,8 @@ function loadShortcuts({ platform = 'win32', winKeyLockSupported = true, layoutF
     require: name => name === 'electron' ? electron : name === './backend' ? { createMonitorBackend: () => ({ capabilities: {}, execute: backend }) }
       : name === './win-key-lock' ? { createWinKeyLock: () => ({ supported: winKeyLockSupported, apply: config => lockConfigs.push(config) }) }
       : name === './layout-fix' ? { createLayoutFix: () => ({ supported: layoutFixSupported, apply: config => layoutConfigs.push(config) }) }
+      : name === './audio-devices' ? { ...require('../src/audio-devices'),
+        createAudioDevices: () => ({ supported: platform === 'win32', status: () => audioStatus, switchTo: switchDevice }) }
       : name.startsWith('.') ? require(path.join('../src', name)) : require(name),
     process: { platform, argv: [] }, __dirname: path.resolve('src'), console,
     store, fakeWindow
@@ -76,11 +83,21 @@ function loadShortcuts({ platform = 'win32', winKeyLockSupported = true, layoutF
   vm.runInContext(fs.readFileSync(require.resolve('../src/main'), 'utf8'), context);
   vm.runInContext('settingsStore = store; window = fakeWindow; shortcuts.enable(store.get().shortcuts);', context);
   function getTrayMenu() {
-    context.fakeTray = { setContextMenu: menu => { trayMenu = menu; } };
+    context.fakeTray = {
+      setContextMenu: menu => { trayMenu = menu; },
+      removeBalloon() {},
+      displayBalloon: ({ title, content, iconType }) => balloons.push([title, content, iconType])
+    };
     vm.runInContext('tray = fakeTray; buildTrayMenu();', context);
     return trayMenu;
   }
   return {
+    balloons, audioStatus,
+    customize: change => {
+      context.change = change;
+      return vm.runInContext('customizeAudioDevice(change)', context);
+    },
+    record: isRecording => vm.runInContext(`setShortcutRecording(${isRecording})`, context),
     callbacks, writes, features, errors, lockConfigs, layoutConfigs, sentMessages,
     shownCount: () => shownCount,
     saved: store.saved, failSave: store.failSave, update: store.preset,
@@ -241,7 +258,7 @@ test('the tray turns layout fix on, and unrelated settings leave it alone', () =
   assert.deepEqual(ui.sentMessages.at(-1), ['open-settings', 'keyboard']);
 });
 
-test('tray menu groups Monitor, Gaming, Keyboard and Settings and omits unsupported ones', () => {
+test('tray menu groups Monitor, Sound, Gaming, Keyboard and Settings and omits unsupported ones', () => {
   const win = loadShortcuts({ winKeyLockSupported: true });
   const winLabels = Array.from(win.getTrayMenu(), item => item.label).filter(Boolean);
   assert.deepEqual(winLabels, [
@@ -250,6 +267,10 @@ test('tray menu groups Monitor, Gaming, Keyboard and Settings and omits unsuppor
     'Global shortcuts',
     'Sync with system volume',
     'Monitor settings…',
+    'Sound',
+    'Output',
+    'Microphone',
+    'Open Sound',
     'Gaming',
     'Windows key lock',
     'Keys to block',
@@ -309,4 +330,78 @@ test('tray icon uses icon.ico on Windows and tray-icon.png on other platforms', 
   assert.equal(macIcon.file, path.resolve('src', 'tray-icon.png'));
   assert.equal(macIcon.size.width, 16);
   assert.equal(macIcon.size.height, 16);
+});
+
+const DEVICES = [
+  { id: 'lg', kind: 'output', name: 'LG ULTRAWIDE', adapter: 'NVIDIA', isDefault: true },
+  { id: 'hx', kind: 'output', name: 'Speakers', adapter: '2- HyperX', isDefault: false },
+  { id: 'mic', kind: 'microphone', name: 'Microphone', adapter: 'R&D', isDefault: true }
+];
+const nextTurn = () => new Promise(resolve => setImmediate(resolve));
+
+test('a device shortcut switches every connected device that has it and says what happened', async () => {
+  const switched = [];
+  const ui = loadShortcuts({ devices: [...DEVICES], switchDevice: async id => { switched.push(id); } });
+  ui.getTrayMenu();
+  ui.customize({ id: 'hx', shortcut: 'Alt+1' });
+  ui.customize({ id: 'mic', shortcut: 'Alt+1' });
+  ui.callbacks.get('Alt+1')();
+  await nextTurn();
+  assert.deepEqual(switched, ['hx', 'mic']);
+  assert.deepEqual(ui.balloons, [['Output: Speakers (HyperX)', 'Microphone: Microphone (R&D)', 'info']]);
+
+  // Plugged in again with a new id, while the microphone is gone.
+  ui.audioStatus.devices = [{ ...DEVICES[1], id: 'hx2', adapter: '3- HyperX' }];
+  ui.callbacks.get('Alt+1')();
+  await nextTurn();
+  assert.deepEqual(switched.slice(2), ['hx2']);
+  assert.deepEqual(ui.balloons[1], ['Output: Speakers (HyperX)', 'Microphone (R&D) is not connected', 'warning']);
+
+  Object.assign(ui.audioStatus, { state: 'starting', devices: [] });
+  ui.callbacks.get('Alt+1')();
+  await nextTurn();
+  assert.match(ui.balloons[2][0], /still loading/);
+});
+
+test('a refused device shortcut is not saved, and a failed save restores the earlier one', () => {
+  const ui = loadShortcuts({ devices: [...DEVICES] });
+  assert.equal(ui.customize({ id: 'hx', shortcut: 'Alt+1' }).error, null);
+  assert.match(ui.customize({ id: 'lg', shortcut: 'Alt+1' }).error, /another output/);
+  assert.match(ui.customize({ id: 'lg', shortcut: 'Control+Alt+Space' }).error, /layout fix/);
+  assert.deepEqual(Array.from(ui.settings().audioDevices, ({ id }) => id), ['hx']);
+  ui.failSave();
+  assert.throws(() => ui.customize({ id: 'hx', shortcut: 'Alt+2' }), /Disk full/);
+  assert.ok(ui.callbacks.has('Alt+1'));
+  assert.ok(!ui.callbacks.has('Alt+2'));
+});
+
+test('the layout fix cannot take the keys of a device', () => {
+  const ui = loadShortcuts({ devices: [...DEVICES] });
+  ui.updateSettings({ layoutFixHotkey: 'pause' });
+  ui.customize({ id: 'hx', shortcut: 'Control+Alt+Space' });
+  assert.match(ui.updateSettings({ layoutFixHotkey: 'ctrl-alt-space' }).error, /audio device/);
+  assert.equal(ui.settings().layoutFixHotkey, 'pause');
+});
+
+test('recording a shortcut turns all of them off and back on', () => {
+  const ui = loadShortcuts({ devices: [...DEVICES] });
+  ui.update({ shortcutsEnabled: true });
+  ui.customize({ id: 'hx', shortcut: 'Alt+1' });
+  const before = [...ui.callbacks.keys()].sort();
+  ui.record(true);
+  assert.equal(ui.callbacks.size, 0);
+  ui.record(false);
+  assert.deepEqual([...ui.callbacks.keys()].sort(), before);
+});
+
+test('the tray lists connected devices, switches to one and reports a failure', async () => {
+  const ui = loadShortcuts({ devices: [...DEVICES], switchDevice: async () => { throw new Error('Windows could not switch to this device.'); } });
+  const submenu = label => Array.from(ui.getTrayMenu().find(item => item.label === label).submenu);
+  assert.deepEqual(submenu('Output').map(({ label, checked }) => [label, checked]), [['LG ULTRAWIDE (NVIDIA)', true], ['Speakers (HyperX)', false]]);
+  assert.equal(submenu('Microphone')[0].label, 'Microphone (R&&D)');
+  submenu('Output')[1].click();
+  await nextTurn();
+  assert.deepEqual(ui.errors, ['Speakers (HyperX): Windows could not switch to this device.']);
+  ui.audioStatus.devices = [];
+  assert.deepEqual(submenu('Output').map(({ label, enabled }) => [label, enabled]), [['None connected', false]]);
 });

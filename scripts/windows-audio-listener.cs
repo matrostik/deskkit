@@ -4,69 +4,6 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
 
-// Every COM method returns its HRESULT, so a device that has gone away is a result to check, not an exception.
-[Guid("657804FA-D6AD-4496-8573-CA4F877B9FCD"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-public interface IAudioEndpointVolumeCallback {
-    [PreserveSig] int OnNotify(IntPtr data);
-}
-
-[Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-public interface IAudioEndpointVolume {
-    [PreserveSig] int RegisterControlChangeNotify(IAudioEndpointVolumeCallback callback);
-    [PreserveSig] int UnregisterControlChangeNotify(IAudioEndpointVolumeCallback callback);
-    [PreserveSig] int GetChannelCount(out uint count);
-    [PreserveSig] int SetMasterVolumeLevel(float levelDb, ref Guid context);
-    [PreserveSig] int SetMasterVolumeLevelScalar(float level, ref Guid context);
-    [PreserveSig] int GetMasterVolumeLevel(out float levelDb);
-    [PreserveSig] int GetMasterVolumeLevelScalar(out float level);
-    [PreserveSig] int SetChannelVolumeLevel(uint channel, float levelDb, ref Guid context);
-    [PreserveSig] int SetChannelVolumeLevelScalar(uint channel, float level, ref Guid context);
-    [PreserveSig] int GetChannelVolumeLevel(uint channel, out float levelDb);
-    [PreserveSig] int GetChannelVolumeLevelScalar(uint channel, out float level);
-    [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool muted, ref Guid context);
-    [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool muted);
-    // The remaining methods are not used.
-}
-
-[Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-public interface IMMDevice {
-    [PreserveSig] int Activate(ref Guid id, int context, IntPtr parameters, [MarshalAs(UnmanagedType.IUnknown)] out object result);
-    [PreserveSig] int OpenPropertyStore(int access, out IntPtr properties);
-    [PreserveSig] int GetId([MarshalAs(UnmanagedType.LPWStr)] out string id);
-}
-
-[StructLayout(LayoutKind.Sequential)]
-public struct PropertyKey { public Guid Format; public int Id; }
-
-[Guid("7991EEC9-7E89-4D85-8390-6C703CEC60C0"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-public interface IMMNotificationClient {
-    [PreserveSig] int OnDeviceStateChanged([MarshalAs(UnmanagedType.LPWStr)] string id, int state);
-    [PreserveSig] int OnDeviceAdded([MarshalAs(UnmanagedType.LPWStr)] string id);
-    [PreserveSig] int OnDeviceRemoved([MarshalAs(UnmanagedType.LPWStr)] string id);
-    [PreserveSig] int OnDefaultDeviceChanged(int flow, int role, [MarshalAs(UnmanagedType.LPWStr)] string id);
-    [PreserveSig] int OnPropertyValueChanged([MarshalAs(UnmanagedType.LPWStr)] string id, PropertyKey key);
-}
-
-[Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-public interface IMMDeviceEnumerator {
-    [PreserveSig] int EnumAudioEndpoints(int flow, int stateMask, out IntPtr devices);
-    [PreserveSig] int GetDefaultAudioEndpoint(int flow, int role, out IMMDevice device);
-    [PreserveSig] int GetDevice([MarshalAs(UnmanagedType.LPWStr)] string id, out IMMDevice device);
-    [PreserveSig] int RegisterEndpointNotificationCallback(IMMNotificationClient client);
-    [PreserveSig] int UnregisterEndpointNotificationCallback(IMMNotificationClient client);
-}
-
-[ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
-public class MMDeviceEnumeratorComObject { }
-
-[StructLayout(LayoutKind.Sequential)]
-public struct AudioVolumeNotificationData {
-    public Guid Context;
-    [MarshalAs(UnmanagedType.Bool)] public bool Muted;
-    public float MasterVolume;
-    public uint Channels;
-}
-
 // Follows the volume of whichever device is the default output.
 //
 // A monitor's audio device disappears when the monitor or PC sleeps and comes back as a new one, and a
@@ -74,7 +11,6 @@ public struct AudioVolumeNotificationData {
 // Callbacks only queue work: all device calls happen on one thread, because Windows forbids them in callbacks.
 // The fields below the queue belong to that thread, so they need no locking.
 public static class OsAudioService {
-    private const int RENDER = 0;
     private const int MULTIMEDIA = 1;
     private const int CLSCTX_ALL = 23;
     // One wake-up or device switch sends several notifications. Wait until they stop, then connect once.
@@ -137,6 +73,7 @@ public static class OsAudioService {
         int result = change();
         if (result >= 0) return; // Not only 0: muting a device that is already muted returns 1.
         LogFailure("Changing the volume failed", result);
+        ReportCurrent("refused"); // DeskKit already shows the new volume.
         // Check now instead of always reconnecting, which would never end with a device that refuses every change.
         nextCheckAt = clock.ElapsedMilliseconds;
     }
@@ -226,7 +163,7 @@ public static class OsAudioService {
         deviceId = id;
         connection++;
         // Changes from here on are queued, so they are reported after "init".
-        if (!ReportCurrent("init")) ReleaseEndpoint(); // Keeps watching for device changes.
+        if (!ReportCurrent("init", DescribeDevice(device))) ReleaseEndpoint(); // Keeps watching for device changes.
     }
 
     // Windows objects are released at once: this process allocates too little for the garbage collector to do it soon.
@@ -250,7 +187,7 @@ public static class OsAudioService {
 
     private static IMMDevice DefaultDevice() {
         IMMDevice device;
-        return enumerator.GetDefaultAudioEndpoint(RENDER, MULTIMEDIA, out device) == 0 ? device : null;
+        return enumerator.GetDefaultAudioEndpoint(AudioFlow.OUTPUT, MULTIMEDIA, out device) == 0 ? device : null;
     }
 
     private static bool IsConnected() {
@@ -266,18 +203,25 @@ public static class OsAudioService {
         }
     }
 
+    // Lets DeskKit tell the monitor's own output from others.
+    private static string DescribeDevice(IMMDevice device) {
+        var properties = AudioDeviceProperties.Read(device);
+        int? manufacturer = AudioDisplay.ReadManufacturer(device);
+        return ",\"isDisplay\":" + JsonText.Flag(properties.IsDisplay) + ",\"manufacturer\":" + (manufacturer == null ? "null" : manufacturer.ToString());
+    }
+
     // False if the device no longer answers.
-    private static bool ReportCurrent(string type) {
+    private static bool ReportCurrent(string type, string details = "") {
         float level;
         bool muted;
         if (endpoint.GetMasterVolumeLevelScalar(out level) != 0 || endpoint.GetMute(out muted) != 0) return false;
-        Report(type, level, muted);
+        Report(type, level, muted, details);
         return true;
     }
 
-    private static void Report(string type, float level, bool muted) {
+    private static void Report(string type, float level, bool muted, string details) {
         int percent = (int)Math.Round(level * 100);
-        Console.WriteLine("{\"type\":\"" + type + "\",\"volume\":" + percent + ",\"muted\":" + (muted ? "true" : "false") + ",\"connection\":" + connection + "}");
+        Console.WriteLine("{\"type\":\"" + type + "\",\"volume\":" + percent + ",\"muted\":" + (muted ? "true" : "false") + ",\"connection\":" + connection + details + "}");
     }
 
     private class VolumeCallback : IAudioEndpointVolumeCallback {
@@ -299,7 +243,7 @@ public static class OsAudioService {
 
     private class DeviceWatcher : IMMNotificationClient {
         public int OnDefaultDeviceChanged(int flow, int role, string id) {
-            if (flow == RENDER && role == MULTIMEDIA) RequestReconnect();
+            if (flow == AudioFlow.OUTPUT && role == MULTIMEDIA) RequestReconnect();
             return 0;
         }
 

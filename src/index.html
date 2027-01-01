@@ -50,6 +50,10 @@
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
           <span>Monitor</span>
         </button>
+        <button class="rail-btn" id="rail-sound" data-section="sound" aria-current="false" hidden>
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 14v-2a9 9 0 0 1 18 0v2"/><path d="M21 15v3a2 2 0 0 1-2 2h-1v-7h3zM3 15v3a2 2 0 0 0 2 2h1v-7H3z"/></svg>
+          <span>Sound</span>
+        </button>
         <button class="rail-btn" id="rail-gaming" data-section="gaming" aria-current="false" hidden>
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="5"/><path d="M6 12h4M8 10v4M15 13h.01M18 11h.01"/></svg>
           <span>Gaming</span>
@@ -115,7 +119,7 @@
                       <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
                     </svg>
                   </button>
-                  <span class="section-label">Speaker volume</span>
+                  <span class="section-label" id="volume-label">Speaker volume</span>
                   <button id="mute" class="inline-mute-btn" aria-pressed="false" disabled>
                     <span id="mute-label">Mute</span>
                   </button>
@@ -279,7 +283,7 @@
                   <label class="toggle-row">
                     <span class="toggle-text">
                       <span class="toggle-title">Sync with system volume</span>
-                      <span class="toggle-desc">Follow OS volume and media keys</span>
+                      <span class="toggle-desc">Follow OS volume, media keys and the output in use</span>
                     </span>
                     <input type="checkbox" class="switch" role="switch" data-setting="syncOsVolume">
                   </label>
@@ -459,6 +463,33 @@
             </div>
           </div>
         </section>
+
+        <!-- Sound view -->
+        <main class="view" id="sound-view" aria-label="Sound" hidden>
+          <section class="device-strip">
+            <h1 class="device-name">Audio devices</h1>
+          </section>
+          <div class="settings-scroll">
+            <div class="settings-pane">
+              <div class="shortcut-hint-text" id="sound-status" role="status" hidden></div>
+              <div class="settings-group">
+                <div class="group-label" id="sound-outputs-label">Output</div>
+                <ul class="app-list" id="sound-outputs" aria-labelledby="sound-outputs-label"></ul>
+              </div>
+              <div class="settings-group">
+                <div class="group-label" id="sound-microphones-label">Microphone</div>
+                <ul class="app-list" id="sound-microphones" aria-labelledby="sound-microphones-label"></ul>
+                <div class="shortcut-hint-text">
+                  Switching also changes the device for calls. Apps set to a device of their own keep using it.
+                  An output and a microphone can share a shortcut.
+                </div>
+              </div>
+              <div class="settings-group">
+                <button type="button" class="app-btn device-system-settings" id="sound-system-settings">Windows sound settings…</button>
+              </div>
+            </div>
+          </div>
+        </main>
 
         <!-- Gaming view -->
         <main class="view" id="gaming-view" aria-label="Gaming" hidden>
@@ -669,6 +700,7 @@
   </div>
 
   <script src="shortcut-bindings.js"></script>
+  <script src="sound-view.js"></script>
   <script src="level-control.js"></script>
   <script src="renderer.js"></script>
 </body>

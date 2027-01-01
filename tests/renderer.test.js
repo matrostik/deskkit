@@ -26,7 +26,7 @@ async function loadRenderer({ brightnessError = null, contrastError = null, inpu
   const settingsTabs = names => ({ tabs: names.map(tab => element({ tab })), panes: names.map(name => element({}, `pane-${name}`)) });
   const monitorSettings = settingsTabs(['monitor-general', 'steps', 'ports', 'shortcuts']);
   const appSettings = settingsTabs(['general', 'about']);
-  const railButtons = ['monitor', 'gaming', 'keyboard', 'settings'].map(section => element({ section }));
+  const railButtons = ['monitor', 'sound', 'gaming', 'keyboard', 'settings'].map(section => element({ section }));
   const documentListeners = {};
   const portEnableCbs = [15, 16, 17, 18].map(pId => element({ portId: String(pId) }));
   const portNameInputs = [15, 16, 17, 18].map(pId => element({ portId: String(pId) }));
@@ -254,7 +254,7 @@ const currentSections = ui => ui.railButtons.filter(button => button.attributes[
 test('side rail shows one section at a time', async () => {
   const ui = await loadRenderer({ capabilities: { winKeyLock: true } });
   assert.equal(ui.get('#rail-gaming').hidden, false);
-  const [monitor, gaming, , settings] = ui.railButtons;
+  const [monitor, , gaming, , settings] = ui.railButtons;
   for (const [button, view] of [[gaming, 'gaming-view'], [settings, 'settings-view'], [monitor, 'main-view']]) {
     button.click();
     assert.deepEqual(visibleViews(ui), [view]);
@@ -303,7 +303,7 @@ test('tray section actions open Monitor settings and Gaming', async () => {
 
 test('Escape does not leave the Gaming section', async () => {
   const ui = await loadRenderer({ capabilities: { winKeyLock: true } });
-  ui.railButtons[1].click();
+  ui.railButtons[2].click();
   ui.pressKey('Escape');
   assert.deepEqual(visibleViews(ui), ['gaming-view']);
 });
@@ -633,4 +633,28 @@ test('input buttons use the configured port name in their tooltip', async () => 
   assert.equal(ui.inputChips[3].title, 'Switch to USB-C');
   ui.changeSettings({ ...DEFAULTS, ports: { ...DEFAULTS.ports, 18: { enabled: true, label: 'MacBook' } } });
   assert.equal(ui.inputChips[3].title, 'Switch to MacBook');
+});
+
+test('the volume card names another output, and the badge keeps describing the monitor', async () => {
+  const ui = await loadRenderer({ capabilities: { audioDevices: true } });
+  assert.equal(ui.get('#volume-label').textContent, 'Speaker volume');
+  ui.push('audio-devices-changed', { state: 'ready', error: null, devices: [
+    { id: 'hx', kind: 'output', name: 'Headset', windowsName: 'Speakers', shortcut: '', connected: true, isDefault: true }
+  ] });
+  ui.push('volume-changed', { current: 24, muted: false, source: 'output' });
+  assert.equal(ui.get('#volume-label').textContent, 'Volume · Headset');
+  assert.equal(ui.get('#value').textContent, '24%');
+  assert.equal(ui.get('#status').textContent, 'DDC/CI ready');
+  ui.push('volume-target-changed'); // Back on the monitor: read it again.
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(ui.get('#volume-label').textContent, 'Speaker volume');
+  assert.equal(ui.get('#value').textContent, '50%');
+});
+
+test('without a monitor, the badge says so while the volume of another output works', async () => {
+  const ui = await loadRenderer({ brightnessError: 'No display' });
+  ui.push('volume-changed', { current: 24, muted: false, source: 'output' });
+  assert.equal(ui.get('#status').textContent, 'Display unavailable');
+  assert.equal(ui.get('#volume').disabled, false);
 });

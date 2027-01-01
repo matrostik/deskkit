@@ -263,3 +263,22 @@ test('migrateLegacySettings returns false when missing or falls back on copy fai
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+const AUDIO_DEVICE = Object.freeze({ id: 'a', kind: 'output', name: 'Speakers', adapter: 'HyperX', label: 'Headset', shortcut: 'Alt+1' });
+
+test('audio devices: a settings file keeps the valid ones and drops the rest', () => {
+  const { normalize } = require('../src/settings');
+  assert.deepEqual(normalize({}).audioDevices, []);
+  assert.deepEqual(normalize({ audioDevices: 'x' }).audioDevices, []);
+  const broken = [null, { ...AUDIO_DEVICE, id: '' }, { ...AUDIO_DEVICE, kind: 'camera' }, { ...AUDIO_DEVICE, label: 'x'.repeat(25) }, { ...AUDIO_DEVICE, name: 'a\nb' }];
+  assert.deepEqual(normalize({ audioDevices: [...broken, { ...AUDIO_DEVICE, extra: 1 }, AUDIO_DEVICE] }).audioDevices, [AUDIO_DEVICE]);
+  assert.equal(normalize({ audioDevices: Array.from({ length: 60 }, (_, i) => ({ ...AUDIO_DEVICE, id: String(i) })) }).audioDevices.length, 50);
+});
+
+test('audio devices: an update must be valid as a whole', () => {
+  const { validatePatch } = require('../src/settings');
+  assert.deepEqual(validatePatch({ audioDevices: [{ ...AUDIO_DEVICE, label: ' Headset ' }] }).audioDevices, [AUDIO_DEVICE]);
+  for (const audioDevices of [null, [null], [AUDIO_DEVICE, AUDIO_DEVICE], [{ ...AUDIO_DEVICE, shortcut: 5 }]]) {
+    assert.throws(() => validatePatch({ audioDevices }), /Invalid audio device/);
+  }
+});

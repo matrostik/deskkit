@@ -7,6 +7,8 @@ const status = $('#status');
 const statusBadge = $('#status-badge');
 const statusDot = $('#status-dot');
 const muteButton = $('#mute');
+const volumeLabel = $('#volume-label');
+const volumeSlider = $('#volume');
 const muteLabel = $('#mute-label');
 const speakerIconBtn = $('#speaker-icon-btn');
 const speakerSvg = $('#speaker-svg');
@@ -25,6 +27,7 @@ const mainView = $('#main-view');
 const monitorSettingsOpen = $('#monitor-settings-open');
 const monitorSettingsBack = $('#monitor-settings-back');
 const railButtons = $$('.rail-btn');
+const railSound = $('#rail-sound');
 const railGaming = $('#rail-gaming');
 const railKeyboard = $('#rail-keyboard');
 const railSettings = $('#rail-settings');
@@ -60,10 +63,11 @@ let currentInput = null;
 let inputBusy = false;
 let inputConnected = false;
 let settings = null;
-let capabilities = { launchAtLogin: false, mute: false, power: false, winKeyLock: false, layoutFix: false }; // Until the main process reports them.
+let capabilities = { launchAtLogin: false, mute: false, power: false, winKeyLock: false, layoutFix: false, audioDevices: false }; // Until the main process reports them.
 let shortcutNotice = null;
 let winKeyLock = null; // { state, error } from the main process
 let layoutFix = null; // { state, error, app, languages } from the main process
+let audioDevices = null; // { state, error, devices } from the main process
 let appInfo = null;
 
 // ---------------------------------------------------------------------------
@@ -179,10 +183,29 @@ function levelElements(id, { valueId = `${id}-value`, noticeId = `${id}-notice` 
 
 let muted = null;
 let muting = false;
+let volumeSource = 'monitor';
+let brightnessStatus = 'busy';
+
+// Names what the volume belongs to, so it is clear that a headset's volume is not the monitor's.
+function renderVolumeSource() {
+  const inUse = audioDevices?.devices.find(({ kind, isDefault }) => kind === 'output' && isDefault);
+  const isMonitor = volumeSource === 'monitor';
+  const text = isMonitor ? 'Speaker volume' : `Volume · ${inUse?.name || 'Current output'}`;
+  volumeLabel.textContent = text;
+  volumeLabel.title = text;
+  volumeSlider.setAttribute('aria-label', isMonitor ? 'Monitor volume' : text);
+}
+
+// The badge is about the monitor. While the volume belongs to another output, brightness tells whether it answers.
+function renderMonitorStatus(state, busyText = 'Syncing…') {
+  setStatus(state, { busy: busyText, connected: 'DDC/CI ready', disconnected: 'Display unavailable' }[state]);
+}
 
 // The volume card adds mute, the speaker icon and the connection status to the shared level control.
-function renderVolumeState({ level, muted: nextMuted, status: state, busyText }) {
+function renderVolumeState({ level, muted: nextMuted, source, status: state, busyText }) {
   muted = nextMuted;
+  volumeSource = source;
+  renderVolumeSource();
   const label = muted ? 'Unmute' : 'Mute';
   muteLabel.textContent = label;
   if (capabilities.mute) speakerIconBtn.title = label;
@@ -195,7 +218,8 @@ function renderVolumeState({ level, muted: nextMuted, status: state, busyText })
   muteButton.disabled = speakerIconBtn.disabled = state === 'disconnected' || muting || muted === null;
   refreshBtn.disabled = busy;
   refreshBtn.querySelector('.refresh-icon')?.classList.toggle('spinning', busy);
-  setStatus(state, { busy: busyText, connected: 'DDC/CI ready', disconnected: 'Display unavailable' }[state]);
+  if (source === 'monitor') renderMonitorStatus(state, busyText);
+  else renderMonitorStatus(brightnessStatus);
 }
 
 const volumeControl = createLevelControl({
@@ -212,7 +236,11 @@ const brightnessControl = createLevelControl({
   elements: levelElements('brightness'),
   bridge: window.monitor.brightness,
   steps: configuredSteps('brightnessStep', 'largeBrightnessStep'),
-  formatError
+  formatError,
+  onState: ({ status: state }) => {
+    brightnessStatus = state;
+    if (volumeSource !== 'monitor') renderMonitorStatus(state);
+  }
 });
 
 const contrastControl = createLevelControl({
@@ -222,6 +250,8 @@ const contrastControl = createLevelControl({
   steps: configuredSteps('contrastStep', 'largeContrastStep'),
   formatError
 });
+
+window.monitor.onTargetChanged(() => volumeControl.refresh());
 
 const levelControls = [volumeControl, brightnessControl, contrastControl];
 
@@ -331,7 +361,7 @@ function renderFooter() {
   shortcutFooter.replaceChildren();
   if (settings?.shortcutsEnabled) {
     let shown = '';
-    describeBindings(settings.shortcuts, isMac).forEach(({ feature, combos }, index) => {
+    describeBindings(settings.shortcuts, isMac, deviceAccelerators()).forEach(({ feature, combos }, index) => {
       if (index > 0) shortcutFooter.append('  ·  ');
       combos.forEach(({ modifiers, keys }, position) => {
         if (position > 0) shortcutFooter.append(' / ');
@@ -361,7 +391,7 @@ function shortcutSteps(current, feature) {
 }
 
 function shortcutDescription(current) {
-  return describeBindings(current.shortcuts, isMac).map(({ feature, combos, hasFineStep }) => {
+  return describeBindings(current.shortcuts, isMac, deviceAccelerators()).map(({ feature, combos, hasFineStep }) => {
     const keys = combos.map(combo => [...combo.modifiers, combo.keys.join('/')].join('+')).join(' and ');
     const { normal, fine } = shortcutSteps(current, feature);
     return `${keys} ${feature} ±${normal}%${hasFineStep ? ` (${SHIFT_LABEL} ±${fine}%)` : ''}`;
@@ -556,6 +586,32 @@ window.monitor.onLayoutFixChanged(next => {
 });
 
 // ---------------------------------------------------------------------------
+// Audio devices
+// ---------------------------------------------------------------------------
+
+const soundView = createSoundView({
+  document,
+  bridge: window.monitor.audioDevices,
+  isMac,
+  formatError,
+  showError: message => showNotice(settingsNotice, message)
+});
+
+function renderSound() {
+  railSound.hidden = !capabilities.audioDevices;
+  if (capabilities.audioDevices && audioDevices) soundView.render(audioDevices);
+}
+
+// Shortcuts of audio devices, which take precedence over automatic fine-step ones.
+const deviceAccelerators = () => (settings?.audioDevices || []).map(({ shortcut }) => shortcut).filter(Boolean);
+
+window.monitor.audioDevices.onChanged(next => {
+  audioDevices = next;
+  renderSound();
+  renderVolumeSource();
+});
+
+// ---------------------------------------------------------------------------
 // Settings
 // ---------------------------------------------------------------------------
 
@@ -592,6 +648,7 @@ function renderSettings() {
   syncThemeToggle();
   renderWinKeyLock();
   renderLayoutFix();
+  renderSound();
 
   // Render Port Configuration in Settings & Main view
   if (settings.ports) {
@@ -620,7 +677,7 @@ function renderSettings() {
 
   // Render Custom Shortcuts
   if (settings.shortcuts) {
-    const fineActions = new Set(expandBindings(settings.shortcuts, isMac).filter(({ fine }) => fine).map(({ action }) => action));
+    const fineActions = new Set(expandBindings(settings.shortcuts, isMac, deviceAccelerators()).filter(({ fine }) => fine).map(({ action }) => action));
     shortcutKeyInputs.forEach(input => {
       const key = input.dataset.shortcutKey;
       if (settings.shortcuts[key]) input.value = settings.shortcuts[key];
@@ -721,6 +778,7 @@ window.monitor.onSettingsChanged(next => {
 const VIEWS = {
   monitor: { element: mainView, section: 'monitor' },
   monitorSettings: { element: $('#monitor-settings-view'), section: 'monitor' },
+  sound: { element: $('#sound-view'), section: 'sound' },
   gaming: { element: $('#gaming-view'), section: 'gaming' },
   keyboard: { element: $('#keyboard-view'), section: 'keyboard' },
   settings: { element: $('#settings-view'), section: 'settings' }
@@ -753,7 +811,10 @@ monitorSettingsOpen.addEventListener('click', openMonitorSettings);
 monitorSettingsBack.addEventListener('click', closeMonitorSettings);
 window.monitor.onOpenSettings(section => {
   if (section === 'monitorSettings') openMonitorSettings();
-  else if (section === 'gaming' && capabilities.winKeyLock) {
+  else if (section === 'sound' && capabilities.audioDevices) {
+    showView('sound');
+    railSound.focus({ preventScroll: true });
+  } else if (section === 'gaming' && capabilities.winKeyLock) {
     showView('gaming');
     railGaming.focus({ preventScroll: true });
   } else if (section === 'keyboard' && capabilities.layoutFix) {
@@ -774,7 +835,7 @@ document.addEventListener('keydown', e => {
 
 async function loadSettings() {
   try {
-    ({ settings, capabilities, shortcutNotice, winKeyLock, layoutFix } = await window.monitor.getSettings());
+    ({ settings, capabilities, shortcutNotice, winKeyLock, layoutFix, audioDevices } = await window.monitor.getSettings());
     syncInputControls();
     if (standbyBtn && !capabilities.power) standbyBtn.title = NOT_AVAILABLE;
     if (!capabilities.mute) muteButton.title = speakerIconBtn.title = NOT_AVAILABLE;
@@ -802,6 +863,7 @@ function formatSupportedFeatures(caps) {
   if (caps?.power) features.push('Power');
   if (caps?.winKeyLock) features.push('Windows key lock');
   if (caps?.layoutFix) features.push('Layout fix');
+  if (caps?.audioDevices) features.push('Audio devices');
   return features.join(', ');
 }
 

@@ -1,6 +1,6 @@
 # DeskKit
 
-Controls the built-in features of one physical monitor from the computers connected to it, alongside keyboard and gaming utilities.
+Controls the built-in features of one physical monitor from the computers connected to it, alongside sound, keyboard and gaming utilities.
 
 ## Language
 
@@ -41,7 +41,7 @@ The computer's own output volume and mute, separate from the **Monitor**'s.
 _Avoid_: OS audio, master volume
 
 **System volume sync**:
-Keeping the **Monitor**'s volume and mute equal to the **System volume**.
+Keeping the **Monitor**'s volume and mute equal to the **System volume**. On Windows it applies only while the **Monitor** is the **Output** in use; otherwise the volume control belongs to that other **Output**.
 _Avoid_: OS sync, audio sync
 
 **Alignment**:
@@ -51,6 +51,18 @@ _Avoid_: Initial sync, restore
 **Input switch**:
 Changing which connected computer the **Monitor** shows, after which that computer may control it.
 _Avoid_: Port change, KVM switch
+
+**Audio device**:
+An **Output** or **Microphone** the computer can use. DeskKit can switch which one is in use.
+_Avoid_: Endpoint, sound card
+
+**Output**:
+An **Audio device** that plays sound, such as a headset or the **Monitor**'s speakers.
+_Avoid_: Playback device, speaker
+
+**Microphone**:
+An **Audio device** that records sound.
+_Avoid_: Input (that is an **Input switch**), recording device
 
 **Windows key lock**:
 Stopping the chosen Windows keys from reaching the computer. While on it is either armed (waiting for a full-screen app) or blocking.

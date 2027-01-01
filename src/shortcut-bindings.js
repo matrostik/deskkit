@@ -8,11 +8,11 @@ const SHORTCUT_ACTIONS = Object.freeze({
   brightnessDown: Object.freeze({ feature: 'brightness', direction: -1, label: 'Brightness down' })
 });
 
-const KEY_ALIASES = Object.freeze({ ctrl: 'control', cmd: 'command', option: 'alt', cmdorctrl: 'commandorcontrol', return: 'enter', esc: 'escape' });
+const KEY_ALIASES = Object.freeze({ ctrl: 'control', cmd: 'command', option: 'alt', cmdorctrl: 'commandorcontrol', return: 'enter', esc: 'escape', meta: 'super' });
 const KEY_LABELS = Object.freeze({ up: '↑', down: '↓', left: '←', right: '→', pageup: 'PageUp', pagedown: 'PageDown' });
 const MODIFIER_LABELS = Object.freeze({
-  mac: Object.freeze({ command: '⌘', control: '⌃', alt: '⌥', shift: '⇧' }),
-  other: Object.freeze({ command: 'Cmd', control: 'Ctrl', alt: 'Alt', shift: 'Shift' })
+  mac: Object.freeze({ command: '⌘', control: '⌃', alt: '⌥', shift: '⇧', super: '⌘' }),
+  other: Object.freeze({ command: 'Cmd', control: 'Ctrl', alt: 'Alt', shift: 'Shift', super: 'Win' })
 });
 
 // Own entries only: a mistyped key such as "constructor" must not find an inherited property.
@@ -34,12 +34,12 @@ function acceleratorId(accelerator, isMac) {
 }
 
 // Every accelerator to register: the chosen ones, then a Shift version of each for fine steps.
-// A chosen shortcut wins over an automatic Shift version of another one.
-function expandBindings(bindings, isMac) {
+// A chosen shortcut, or a `reserved` accelerator used elsewhere in DeskKit, wins over an automatic Shift version.
+function expandBindings(bindings, isMac, reserved = []) {
   const chosen = Object.entries(SHORTCUT_ACTIONS).map(([action, { feature, direction }]) => (
     { action, feature, direction, accelerator: bindings[action], fine: false }
   ));
-  const taken = new Set(chosen.map(({ accelerator }) => acceleratorId(accelerator, isMac)));
+  const taken = new Set([...chosen.map(({ accelerator }) => accelerator), ...reserved].map(accelerator => acceleratorId(accelerator, isMac)));
   const automatic = [];
   for (const binding of chosen) {
     const { modifiers } = parseAccelerator(binding.accelerator, isMac);
@@ -70,8 +70,8 @@ function formatAccelerator(accelerator, isMac) {
 }
 
 // How to show each feature's pair of keys. Keys that share modifiers form one combo: { modifiers, keys }.
-function describeBindings(bindings, isMac) {
-  const fineActions = new Set(expandBindings(bindings, isMac).filter(({ fine }) => fine).map(({ action }) => action));
+function describeBindings(bindings, isMac, reserved = []) {
+  const fineActions = new Set(expandBindings(bindings, isMac, reserved).filter(({ fine }) => fine).map(({ action }) => action));
   return ['volume', 'brightness'].map(feature => {
     const actions = Object.keys(SHORTCUT_ACTIONS).filter(action => SHORTCUT_ACTIONS[action].feature === feature);
     const combos = actions.map(action => {
@@ -90,6 +90,44 @@ function describeBindings(bindings, isMac) {
   });
 }
 
+// Electron's names for keys, by the position a key press reports. Positions, not letters: Ctrl+A must be the same
+// shortcut when it is recorded while typing Ukrainian.
+const KEY_CODES = Object.freeze({
+  ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right',
+  Space: 'Space', Tab: 'Tab', Enter: 'Return', Backspace: 'Backspace', Delete: 'Delete', Insert: 'Insert',
+  Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown',
+  Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Backslash: '\\', Semicolon: ';', Quote: "'",
+  Comma: ',', Period: '.', Slash: '/', Backquote: '`',
+  NumpadAdd: 'numadd', NumpadSubtract: 'numsub', NumpadMultiply: 'nummult', NumpadDivide: 'numdiv', NumpadDecimal: 'numdec'
+});
+const FUNCTION_KEY = /^F([1-9]|1\d|2[0-4])$/i;
+const MODIFIER_NAMES = Object.freeze(['command', 'control', 'alt', 'shift', 'super']);
+
+function keyFromCode(code) {
+  const character = /^(?:Key([A-Z])|Digit(\d))$/.exec(code);
+  if (character) return character[1] || character[2];
+  const numpad = /^Numpad(\d)$/.exec(code);
+  if (numpad) return `num${numpad[1]}`;
+  return FUNCTION_KEY.test(code) ? code : lookUp(KEY_CODES, code, null);
+}
+
+// Whether an audio device may use this shortcut. Without Ctrl, Alt or Win, a key would stop working for typing.
+function isDeviceAccelerator(accelerator, isMac) {
+  const { modifiers, key } = parseAccelerator(accelerator, isMac);
+  if (!key || MODIFIER_NAMES.includes(key) || !modifiers.every(modifier => MODIFIER_NAMES.includes(modifier))) return false;
+  return FUNCTION_KEY.test(key) || modifiers.some(modifier => modifier !== 'shift');
+}
+
+// The accelerator for a key press, or null while only modifiers are down or the key cannot be used.
+function acceleratorFromKeyPress({ code, ctrlKey, altKey, shiftKey, metaKey }, isMac) {
+  const key = keyFromCode(code);
+  if (!key) return null;
+  const modifiers = [[ctrlKey, 'Control'], [altKey, 'Alt'], [shiftKey, 'Shift'], [metaKey, isMac ? 'Command' : 'Super']];
+  return [...modifiers.filter(([isDown]) => isDown).map(([, name]) => name), key].join('+');
+}
+
 if (typeof module !== 'undefined') {
-  module.exports = { SHORTCUT_ACTIONS, acceleratorId, expandBindings, formatAccelerator, describeBindings };
+  module.exports = {
+    SHORTCUT_ACTIONS, acceleratorId, expandBindings, formatAccelerator, describeBindings, isDeviceAccelerator, acceleratorFromKeyPress
+  };
 }

@@ -90,13 +90,15 @@ function labelStepButtons(stepButtons, { fine, large }) {
  * - elements: { slider, value, notice, stepButtons, presetChips }
  * - bridge: { read, set, onChanged }
  * - steps: () => ({ fine, large })
- * - onState: called after every update with { level, muted, status, busyText },
+ * - onState: called after every update with { level, muted, source, status, busyText },
  *   where status is 'busy', 'connected' or 'disconnected' and `muted` is null when unknown.
+ *   `source` is 'monitor', or 'output' when the level belongs to another sound output.
  */
 function createLevelControl({ name, elements, bridge, steps, formatError, onState = () => {} }) {
   const view = createLevelView(elements);
   let connected = false;
   let muted = null;
+  let source = 'monitor';
   let pending = 0;
   let pendingLevels = 0; // Of `pending`, how many read or set the level.
   let busyText = '';
@@ -109,17 +111,19 @@ function createLevelControl({ name, elements, bridge, steps, formatError, onStat
   function update() {
     view.setEnabled(connected);
     const status = pending ? 'busy' : (connected ? 'connected' : 'disconnected');
-    onState({ level: view.level(), muted, status, busyText });
+    onState({ level: view.level(), muted, source, status, busyText });
   }
 
   function accept(result, { showsLevel }) {
     connected = true;
     muted = typeof result.muted === 'boolean' ? result.muted : null;
+    source = result.source ?? 'monitor';
     if (showsLevel && !drafting) view.showLevel(result.current);
   }
 
   function disconnect(error) {
     connected = false;
+    source = 'monitor'; // Other outputs always answer.
     drafting = false;
     inputs.cancelScroll();
     view.showUnknown();
