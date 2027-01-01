@@ -12,7 +12,7 @@ Repository: [https://github.com/matrostik/deskkit](https://github.com/matrostik/
 - **Input Source Switching & Custom Port Labels**: Switch between DisplayPort 1 (`15`), DisplayPort 2 (`16`), HDMI 1 (`17`), and USB-C (`18`) via `VCP 0x60`. Show/hide individual ports and assign custom friendly names (up to 24 characters).
 - **Display Standby / Power Control**: Put the display into low-power standby mode (`VCP 0xD6`) with one click (Windows).
 - **System Volume Sync & Alignment**: Keeps monitor volume and mute aligned with the OS volume (enabled by default). When sync starts, the lower of the two volumes wins (and both mute if either is muted) so the monitor never jumps louder.
-  - **Windows**: Bidirectional sync via `scripts/windows-audio-listener.ps1`.
+  - **Windows**: Bidirectional sync via `scripts/windows-audio-listener.ps1`. It reconnects, and aligns the volumes again, when the default output device changes or returns after sleep.
   - **macOS**: Polls macOS output volume; when the HDMI output has no system volume control, falls back to the compiled `scripts/mac-media-keys` Swift helper to listen for keyboard volume keys (requires Input Monitoring permission).
 - **Customizable Global Shortcuts**: Configure Electron accelerators for Volume Up/Down and Brightness Up/Down. `+Shift` fine-step variants are registered automatically unless another binding already claims that combo. Invalid, duplicate, or taken shortcuts are refused or reported in Settings without breaking working bindings, and active shortcuts are shown live in the footer.
 - **Windows Key Lock** (Windows): Blocks the left, right, or both Windows keys while you play, either only while a full-screen app is in front or for as long as the lock is on. Toggle it from the titlebar or tray. It is off by default, and quitting DeskKit always unblocks the keys.
@@ -253,7 +253,8 @@ npm run dist:mac
 │   ├── mac-media-keys.swift    # macOS keyboard volume key listener (CGEvent tap)
 │   ├── mac-typing-buffer.swift # macOS twin of windows-typing-buffer.cs
 │   ├── probe-volume.ps1        # Read-only Windows DDC/CI probe script
-│   ├── windows-audio-listener.ps1 # Windows system volume/mute sync listener
+│   ├── windows-audio-listener.ps1 # Windows system volume/mute sync listener: input and output
+│   ├── windows-audio-listener.cs # Follows the volume of the default output device
 │   ├── windows-foreground.cs   # Full-screen app check shared by the keyboard helpers
 │   ├── windows-layout-fix.ps1  # Layout fix helper: input and output
 │   ├── windows-layout-fix.cs   # Layout fix helper: keyboard hook, text replacement & layout switching

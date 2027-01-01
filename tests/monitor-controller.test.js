@@ -272,3 +272,103 @@ test('a mute chosen in the window wins over an older system mute change', async 
   assert.equal(m.state.muted, false);
   assert.equal(m.log.includes('volume mute'), false);
 });
+
+test('reconnecting to a louder output device lowers it instead of raising the monitor', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const m = setup({ volume: 26 });
+  await m.attach(26);
+  m.controller.osVolumeChanged(80, false, true);
+  await tick();
+  t.mock.timers.tick(1000);
+  await tick();
+  assert.equal(m.state.volume, 26);
+  assert.deepEqual(m.os, [26]);
+});
+
+test('reconnecting with an unchanged system volume still corrects a monitor that drifted', async () => {
+  const m = setup({ volume: 30 });
+  await m.attach(30);
+  m.state.volume = 50;
+  m.controller.osVolumeChanged(30, false, true);
+  await tick();
+  assert.equal(m.state.volume, 30);
+});
+
+test('reconnecting drops a change that was waiting from the old device', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const m = setup({ volume: 30 });
+  await m.attach(30);
+  m.controller.osVolumeChanged(90, false);
+  m.controller.osVolumeChanged(30, false, true);
+  await tick();
+  t.mock.timers.tick(1000);
+  await tick();
+  assert.equal(m.log.includes('volume=90'), false);
+});
+
+test('reconnecting during an alignment starts over with the new device', async () => {
+  const m = setup({ volume: 50, manual: true });
+  m.controller.attachOsAudio(m.audio);
+  m.controller.osVolumeChanged(20, false, true);
+  await tick();
+  m.controller.osVolumeChanged(80, false, true);
+  await m.release();
+  await m.release();
+  assert.deepEqual(m.log, ['volume read', 'volume read']);
+  assert.deepEqual(m.os, [50]);
+});
+
+// A monitor at 30, aligned, with a system change to 90 on its way to it.
+async function withRunningOsChange(t, { muted = false } = {}) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const m = setup({ volume: 30, muted, manual: true });
+  const attached = m.attach(30, muted);
+  await m.release();
+  await attached;
+  const osChange = async (volume, osMuted = false) => {
+    m.controller.osVolumeChanged(volume, osMuted);
+    t.mock.timers.tick(1000);
+    await tick();
+  };
+  await osChange(90);
+  return { m, osChange };
+}
+
+test('reconnecting drops an old device change waiting behind a running one, and still aligns', async t => {
+  const { m, osChange } = await withRunningOsChange(t);
+  await osChange(95);
+  m.controller.osVolumeChanged(20, false, true);
+  for (let i = 0; i < 3; i++) await m.release();
+  assert.deepEqual(m.log, ['volume read', 'volume=90', 'volume read', 'volume=20']);
+  assert.equal(m.state.volume, 20);
+  assert.deepEqual(m.errors, []);
+});
+
+test('reconnecting keeps the monitor muted when an old device change would have unmuted it', async t => {
+  const { m } = await withRunningOsChange(t, { muted: true });
+  m.controller.osVolumeChanged(90, false, true);
+  await m.release();
+  await m.release();
+  assert.equal(m.log.includes('volume unmute'), false);
+  assert.equal(m.state.muted, true);
+  assert.deepEqual(m.os, [true]);
+});
+
+test('a step replaced by an old device change is cancelled when a new device connects', { timeout: 5000 }, async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const m = setup({ volume: 30, manual: true });
+  const attached = m.attach(30);
+  await m.release();
+  await attached;
+  const step = m.controller.step('volume', 2);
+  const cancelled = assert.rejects(step, error => error.discarded === true);
+  m.controller.osVolumeChanged(90, false);
+  t.mock.timers.tick(1000);
+  m.controller.osVolumeChanged(40, false, true);
+  await m.release();
+  await m.release();
+  await cancelled;
+  assert.equal(m.state.volume, 30);
+  assert.deepEqual(m.os, [30]);
+  assert.deepEqual(m.errors, []);
+});
